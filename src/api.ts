@@ -1,3 +1,5 @@
+import { File as FsFile } from 'expo-file-system';
+
 // Talks to BuyerJourney (same database as the website). The login cookie is kept by Android,
 // so the team stays signed in (the server keeps logins for 30 days).
 export const BASE = 'https://buyerjourney.workflowcloud.in';
@@ -61,7 +63,10 @@ export async function post<T = any>(path: string, body: any): Promise<T> {
 export async function upload<T = any>(path: string, file: { uri: string; name: string; type: string }, fields: Record<string, string>): Promise<T> {
   const fd = new FormData();
   Object.entries(fields).forEach(([k, v]) => fd.append(k, v));
-  fd.append('file', file as any);
+  // Expo's fetch (the app's global fetch) can't send React Native's { uri, name, type } parts
+  // ("Unsupported FormDataPart implementation"). Give it a part that can read its own bytes.
+  const part = { name: file.name, type: file.type, bytes: () => new FsFile(file.uri).bytes() };
+  fd.append('file', part as any);
   try {
     const res = await fetch(BASE + path, { method: 'POST', credentials: 'include', headers: { Accept: 'application/json' }, body: fd });
     return await handle(res);
