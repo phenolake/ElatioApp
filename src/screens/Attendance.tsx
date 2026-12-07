@@ -1,0 +1,119 @@
+import { useCallback, useEffect, useState } from 'react';
+import { Alert, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Attendance as Att, get, post } from '../api';
+import { getFix } from '../gps';
+import { Btn, C, Card, ErrorBox, fmtDate, fmtTime, H, Loading, Muted, Pill } from '../ui';
+
+type Row = { date: string; time_in: string; time_out: string; status: string; late_by: string; overtime: string };
+
+export default function Attendance({ viewUser }: { viewUser?: string }) {
+  const [today, setToday] = useState<Att>(null);
+  const [rows, setRows] = useState<Row[] | null>(null);
+  const [shift, setShift] = useState<{ in: string; out: string; weekly_off: string } | null>(null);
+  const [err, setErr] = useState('');
+  const [busy, setBusy] = useState('');
+  const [refreshing, setRefreshing] = useState(false);
+  const readOnly = !!viewUser;
+
+  const load = useCallback(async () => {
+    setErr('');
+    try {
+      const q = viewUser ? `?user=${encodeURIComponent(viewUser)}` : '';
+      const [r, me] = await Promise.all([get<{ today: Att; rows: Row[] }>('/api/m/attendance' + q), viewUser ? null : get('/api/m/me')]);
+      setToday(r.today);
+      setRows(r.rows);
+      if (me) setShift(me.shift);
+    } catch (e: any) {
+      setErr(e.message);
+    }
+  }, [viewUser]);
+
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  const mark = async (action: 'in' | 'out') => {
+    const doIt = async () => {
+      setErr('');
+      setBusy(action);
+      try {
+        const fix = await getFix();
+        const r = await post<{ attendance: Att }>('/api/m/attendance', { action, lat: fix.lat, lng: fix.lng, accuracy: fix.accuracy });
+        setToday(r.attendance);
+        load();
+      } catch (e: any) {
+        setErr(e.message);
+      } finally {
+        setBusy('');
+      }
+    };
+    if (action === 'out') {
+      Alert.alert('Check out now?', 'This ends your working day. You cannot check out twice.', [
+        { text: 'Cancel', style: 'cancel' },
+        { text: 'Check out', onPress: doIt },
+      ]);
+    } else doIt();
+  };
+
+  if (!rows) return err ? <View style={{ padding: 16 }}><ErrorBox text={err} onRetry={load} /></View> : <Loading />;
+
+  const presentDays = rows.filter((r) => r.time_in).length;
+  const lateDays = rows.filter((r) => r.status === 'Late').length;
+
+  return (
+    <ScrollView style={{ flex: 1, backgroundColor: C.bg }} contentContainerStyle={{ padding: 16, paddingBottom: 40 }} refreshControl={<RefreshControl refreshing={refreshing} onRefresh={async () => { setRefreshing(true); await load(); setRefreshing(false); }} colors={[C.gold]} />}>
+      <ErrorBox text={err} />
+      <Card>
+        <H>Today</H>
+        {shift && <Muted>Office time {fmtTime(shift.in)} – {fmtTime(shift.out)} · Weekly off {shift.weekly_off || '-'}</Muted>}
+        <View style={st.row2}>
+          <View style={st.box}>
+            <Text style={st.boxLabel}>CHECK IN</Text>
+            <Text style={st.boxVal}>{today?.time_in ? fmtTime(today.time_in) : '--'}</Text>
+          </View>
+          <View style={st.box}>
+            <Text style={st.boxLabel}>CHECK OUT</Text>
+            <Text style={st.boxVal}>{today?.time_out ? fmtTime(today.time_out) : '--'}</Text>
+          </View>
+        </View>
+        {today?.status === 'Late' && <Pill text={`LATE BY ${today.late_by}`} tone="red" />}
+        {!!today?.overtime && <Muted style={{ marginTop: 6 }}>Overtime: {today.overtime}</Muted>}
+        {!readOnly && (
+          <View style={{ marginTop: 14 }}>
+            {!today?.time_in ? (
+              <Btn label="Check In" kind="green" big busy={busy === 'in'} onPress={() => mark('in')} />
+            ) : !today.time_out ? (
+              <Btn label="Check Out" kind="primary" big busy={busy === 'out'} onPress={() => mark('out')} />
+            ) : (
+              <Muted style={{ textAlign: 'center' }}>Attendance done for today ✓</Muted>
+            )}
+            <Muted style={{ marginTop: 8, textAlign: 'center', fontSize: 12 }}>Your GPS location is saved with every check in and check out.</Muted>
+          </View>
+        )}
+      </Card>
+
+      <Card>
+        <H>This month</H>
+        <Muted>{presentDays} days present · {lateDays} late</Muted>
+        {rows.map((r) => (
+          <View key={r.date} style={st.line}>
+            <Text style={st.lineDate}>{fmtDate(r.date)}</Text>
+            <Text style={st.lineTimes}>{r.time_in ? `${fmtTime(r.time_in)} – ${r.time_out ? fmtTime(r.time_out) : '…'}` : '-'}</Text>
+            <Pill text={(r.status || (r.time_in ? 'Present' : '-')).toUpperCase()} tone={r.status === 'Late' ? 'red' : r.status === 'Absent' ? 'amber' : r.time_in ? 'green' : 'grey'} />
+          </View>
+        ))}
+        {!rows.length && <Muted style={{ marginTop: 8 }}>No attendance this month yet.</Muted>}
+      </Card>
+    </ScrollView>
+  );
+}
+
+const st = StyleSheet.create({
+  row2: { flexDirection: 'row', gap: 10, marginVertical: 12 },
+  box: { flex: 1, backgroundColor: C.bg, borderRadius: 12, padding: 12 },
+  boxLabel: { fontSize: 11, fontWeight: '800', color: C.ink2, letterSpacing: 0.5 },
+  boxVal: { fontSize: 22, fontWeight: '800', color: C.ink, marginTop: 4 },
+  line: { flexDirection: 'row', alignItems: 'center', paddingVertical: 10, borderTopWidth: 1, borderTopColor: C.line, marginTop: 4, gap: 8 },
+  lineDate: { width: 92, fontSize: 13, fontWeight: '700', color: C.ink },
+  lineTimes: { flex: 1, fontSize: 13, color: C.ink2 },
+});

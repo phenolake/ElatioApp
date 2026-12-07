@@ -1,0 +1,115 @@
+// Talks to BuyerJourney (same database as the website). The login cookie is kept by Android,
+// so the team stays signed in (the server keeps logins for 30 days).
+export const BASE = 'https://buyerjourney.workflowcloud.in';
+
+export class LoginRequired extends Error {}
+
+let onLoginRequired: (() => void) | null = null;
+export function setLoginRequiredHandler(fn: () => void) {
+  onLoginRequired = fn;
+}
+
+async function handle(res: Response) {
+  let data: any = null;
+  const text = await res.text();
+  try {
+    data = text ? JSON.parse(text) : {};
+  } catch {
+    data = null;
+  }
+  if (res.status === 401) {
+    onLoginRequired?.();
+    throw new LoginRequired('Please log in again.');
+  }
+  if (!data) {
+    // Usually the Cloudflare page or the login page (HTML) instead of JSON
+    throw new Error(res.ok ? 'Unexpected answer from the server.' : `Server error (${res.status}). Try again.`);
+  }
+  if (!res.ok || data.error) throw new Error(data.error || `Server error (${res.status})`);
+  return data;
+}
+
+function netError(e: any): never {
+  if (e instanceof LoginRequired) throw e;
+  if (e?.message && !/Network request failed/i.test(e.message)) throw e;
+  throw new Error('No internet connection. Check mobile data or Wi-Fi and try again.');
+}
+
+export async function get<T = any>(path: string): Promise<T> {
+  try {
+    const res = await fetch(BASE + path, { credentials: 'include', headers: { Accept: 'application/json' } });
+    return await handle(res);
+  } catch (e) {
+    netError(e);
+  }
+}
+
+export async function post<T = any>(path: string, body: any): Promise<T> {
+  try {
+    const res = await fetch(BASE + path, {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify(body ?? {}),
+    });
+    return await handle(res);
+  } catch (e) {
+    netError(e);
+  }
+}
+
+export async function upload<T = any>(path: string, file: { uri: string; name: string; type: string }, fields: Record<string, string>): Promise<T> {
+  const fd = new FormData();
+  Object.entries(fields).forEach(([k, v]) => fd.append(k, v));
+  fd.append('file', file as any);
+  try {
+    const res = await fetch(BASE + path, { method: 'POST', credentials: 'include', headers: { Accept: 'application/json' }, body: fd });
+    return await handle(res);
+  } catch (e) {
+    netError(e);
+  }
+}
+
+export type User = {
+  empid: string | number;
+  username: string;
+  fullname: string;
+  role: string;
+  team: string;
+  is_admin: boolean;
+  is_head: boolean;
+};
+
+export type Attendance = { id: number; time_in: string; time_out: string; status: string; late_by: string; overtime: string } | null;
+export type PhotoFlags = { id: number | null; photo: boolean; video: boolean; subah: boolean; hisab: boolean; site_enter: boolean; site_exit: boolean };
+export type TrackRow = { id: number; place: string; entry: string; exit: string; description: string; type: string; from: string; to: string; km: number | null };
+export type Me = {
+  user: User;
+  today: string;
+  now: string;
+  shift: { in: string; out: string; weekly_off: string };
+  attendance: Attendance;
+  photos: PhotoFlags;
+  open_site: TrackRow | null;
+  tracker_count: number;
+};
+export type Task = {
+  id: string;
+  name: string;
+  client: string;
+  assigned_to: string;
+  status: string;
+  priority: string;
+  task_date: string;
+  deadline: string;
+  time: string;
+  done_date: string;
+  contact: string;
+  mobile: string;
+  frequency: string;
+  category: string;
+  remarks: string;
+  ext_status: string;
+  ext_reason: string;
+  ext_by: string;
+};

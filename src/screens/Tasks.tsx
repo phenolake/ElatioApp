@@ -1,0 +1,259 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Alert, FlatList, Linking, Modal, Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { get, post, Task, User } from '../api';
+import { Btn, C, ErrorBox, fmtDate, H, Loading, Muted, Pill } from '../ui';
+
+type Tab = 'Pending' | 'Today' | 'Done' | 'Ext';
+
+export default function Tasks() {
+  const [tasks, setTasks] = useState<Task[] | null>(null);
+  const [user, setUser] = useState<User | null>(null);
+  const [today, setToday] = useState('');
+  const [tab, setTab] = useState<Tab>('Pending');
+  const [member, setMember] = useState('');
+  const [search, setSearch] = useState('');
+  const [err, setErr] = useState('');
+  const [busyId, setBusyId] = useState('');
+  const [refreshing, setRefreshing] = useState(false);
+  const [extTask, setExtTask] = useState<Task | null>(null);
+  const [reason, setReason] = useState('');
+  const [reviewTask, setReviewTask] = useState<Task | null>(null);
+  const [newDeadline, setNewDeadline] = useState('');
+  const [open, setOpen] = useState('');
+
+  const load = useCallback(async () => {
+    setErr('');
+    try {
+      const r = await get<{ tasks: Task[]; user: User; today: string }>('/api/m/tasks');
+      setTasks(r.tasks);
+      setUser(r.user);
+      setToday(r.today);
+    } catch (e: any) {
+      setErr(e.message);
+    }
+  }, []);
+
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  const members = useMemo(() => Array.from(new Set((tasks || []).map((t) => t.assigned_to).filter(Boolean))).sort(), [tasks]);
+
+  const list = useMemo(() => {
+    if (!tasks) return [];
+    const q = search.trim().toLowerCase();
+    return tasks
+      .filter((t) => {
+        const done = t.status.toLowerCase() === 'done';
+        if (member && t.assigned_to !== member) return false;
+        if (tab === 'Pending' && done) return false;
+        if (tab === 'Today' && (done || t.deadline !== today)) return false;
+        if (tab === 'Done' && !done) return false;
+        if (tab === 'Ext' && t.ext_status.toLowerCase() !== 'requested') return false;
+        if (q && !`${t.name} ${t.client} ${t.id} ${t.assigned_to}`.toLowerCase().includes(q)) return false;
+        return true;
+      })
+      .sort((a, b) => (tab === 'Done' ? (b.done_date || '').localeCompare(a.done_date || '') : (a.deadline || '9').localeCompare(b.deadline || '9')));
+  }, [tasks, tab, member, search, today]);
+
+  const counts = useMemo(() => {
+    const base = (tasks || []).filter((t) => !member || t.assigned_to === member);
+    const open = base.filter((t) => t.status.toLowerCase() !== 'done');
+    return { Pending: open.length, Today: open.filter((t) => t.deadline === today).length, Done: base.length - open.length, Ext: base.filter((t) => t.ext_status.toLowerCase() === 'requested').length };
+  }, [tasks, member, today]);
+
+  const markDone = (t: Task) =>
+    Alert.alert('Mark as done?', t.name, [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Done',
+        onPress: async () => {
+          setBusyId(t.id);
+          setErr('');
+          try {
+            await post('/api/m/tasks/done', { id: t.id });
+            await load();
+          } catch (e: any) {
+            setErr(e.message);
+          } finally {
+            setBusyId('');
+          }
+        },
+      },
+    ]);
+
+  const sendExt = async () => {
+    if (!extTask) return;
+    setBusyId(extTask.id);
+    setErr('');
+    try {
+      await post('/api/m/tasks/extension', { id: extTask.id, reason });
+      setExtTask(null);
+      setReason('');
+      await load();
+    } catch (e: any) {
+      Alert.alert('Could not send', e.message);
+    } finally {
+      setBusyId('');
+    }
+  };
+
+  const review = async (action: 'Extend' | 'Return Back' | 'Done Late') => {
+    if (!reviewTask) return;
+    if (action === 'Extend' && !/^\d{4}-\d{2}-\d{2}$/.test(newDeadline)) {
+      Alert.alert('New deadline', 'Enter the new date as YYYY-MM-DD, for example 2026-12-15.');
+      return;
+    }
+    setBusyId(reviewTask.id);
+    try {
+      await post('/api/heads-tasks/review-extension', { id: reviewTask.id, action, new_deadline: action === 'Extend' ? newDeadline : undefined });
+      setReviewTask(null);
+      setNewDeadline('');
+      await load();
+    } catch (e: any) {
+      Alert.alert('Could not save', e.message);
+    } finally {
+      setBusyId('');
+    }
+  };
+
+  if (!tasks) return err ? <View style={{ padding: 16 }}><ErrorBox text={err} onRetry={load} /></View> : <Loading />;
+
+  return (
+    <View style={{ flex: 1, backgroundColor: C.bg }}>
+      <View style={st.head}>
+        <TextInput value={search} onChangeText={setSearch} placeholder="Search task, client or ID" placeholderTextColor="#9A948A" style={st.search} />
+        <View style={st.tabs}>
+          {(['Pending', 'Today', 'Done', 'Ext'] as Tab[]).map((k) => (
+            <Pressable key={k} onPress={() => setTab(k)} style={[st.tab, tab === k && st.tabOn]}>
+              <Text style={[st.tabText, tab === k && st.tabTextOn]}>
+                {k === 'Ext' ? 'More time' : k === 'Today' ? 'Due today' : k} {counts[k]}
+              </Text>
+            </Pressable>
+          ))}
+        </View>
+        {user?.is_head && (
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginTop: 8 }}>
+            {['', ...members].map((m) => (
+              <Pressable key={m || 'all'} onPress={() => setMember(m)} style={[st.chip, member === m && st.chipOn]}>
+                <Text style={[st.chipText, member === m && { color: '#fff' }]}>{m || 'Everyone'}</Text>
+              </Pressable>
+            ))}
+          </ScrollView>
+        )}
+      </View>
+      <ErrorBox text={err} />
+      <FlatList
+        data={list}
+        keyExtractor={(t) => t.id}
+        contentContainerStyle={{ padding: 16, paddingTop: 8, paddingBottom: 40 }}
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={async () => { setRefreshing(true); await load(); setRefreshing(false); }} colors={[C.gold]} />}
+        ListEmptyComponent={<Muted style={{ textAlign: 'center', marginTop: 40 }}>No tasks here.</Muted>}
+        renderItem={({ item: t }) => {
+          const done = t.status.toLowerCase() === 'done';
+          const overdue = !done && !!t.deadline && t.deadline < today;
+          const ext = t.ext_status.toLowerCase();
+          const pr = t.priority.toLowerCase();
+          return (
+            <Pressable onPress={() => setOpen(open === t.id ? '' : t.id)} style={[st.card, overdue && { borderColor: C.red }]}>
+              <View style={st.rowTop}>
+                <Text style={st.id}>{t.id}</Text>
+                <View style={{ flexDirection: 'row', gap: 6 }}>
+                  {pr !== 'regular' && <Pill text={t.priority.toUpperCase()} tone={pr.includes('critical') ? 'red' : pr.includes('high') ? 'amber' : 'grey'} />}
+                  <Pill text={done ? 'DONE' : overdue ? 'OVERDUE' : t.deadline === today ? 'TODAY' : t.status.toUpperCase()} tone={done ? 'green' : overdue ? 'red' : t.deadline === today ? 'amber' : 'grey'} />
+                </View>
+              </View>
+              <Text style={st.name}>{t.name}</Text>
+              {!!t.client && <Muted>🏢 {t.client}</Muted>}
+              {user?.is_head && <Muted>👤 {t.assigned_to}</Muted>}
+              <Muted>{done ? `Done ${t.done_date ? fmtDate(t.done_date) : ''}` : `Deadline ${fmtDate(t.deadline)}${t.time ? ' · ' + t.time : ''}`}</Muted>
+              {ext === 'requested' && <Text style={st.ext}>⏳ More time asked by {t.ext_by}: {t.ext_reason}</Text>}
+              {ext === 'extended' && <Text style={[st.ext, { color: C.green }]}>Deadline extended</Text>}
+              {ext === 'rejected' && <Text style={[st.ext, { color: C.red }]}>Extension returned</Text>}
+              {open === t.id && (
+                <View style={st.more}>
+                  {!!t.contact && <Muted>Contact: {t.contact}</Muted>}
+                  {!!t.mobile && (
+                    <Text style={st.call} onPress={() => Linking.openURL(`tel:${t.mobile}`)}>
+                      📞 Call {t.mobile}
+                    </Text>
+                  )}
+                  {!!t.frequency && <Muted>Frequency: {t.frequency}</Muted>}
+                  {!!t.category && <Muted>Related to: {t.category}</Muted>}
+                  {!!t.remarks && <Muted>Remarks: {t.remarks}</Muted>}
+                  <Muted>Task date: {fmtDate(t.task_date)}</Muted>
+                </View>
+              )}
+              {!done && (
+                <View style={st.actions}>
+                  <Btn label="Mark done" kind="green" busy={busyId === t.id} onPress={() => markDone(t)} style={{ flex: 1 }} />
+                  {user?.is_head && ext === 'requested' ? (
+                    <Btn label="Review" kind="gold" onPress={() => setReviewTask(t)} style={{ flex: 1 }} />
+                  ) : ext !== 'requested' ? (
+                    <Btn label="Need more time" kind="ghost" onPress={() => setExtTask(t)} style={{ flex: 1 }} />
+                  ) : null}
+                </View>
+              )}
+            </Pressable>
+          );
+        }}
+      />
+
+      <Modal visible={!!extTask} transparent animationType="fade" onRequestClose={() => setExtTask(null)}>
+        <View style={st.overlay}>
+          <View style={st.sheet}>
+            <H>Ask for more time</H>
+            <Muted>{extTask?.name}</Muted>
+            <Muted>Current deadline: {fmtDate(extTask?.deadline || '')}</Muted>
+            <TextInput value={reason} onChangeText={setReason} placeholder="Why can't it be done on time? (vendor late, site closed…)" placeholderTextColor="#9A948A" style={[st.search, { height: 100, textAlignVertical: 'top', marginTop: 12 }]} multiline />
+            <View style={st.actions}>
+              <Btn label="Cancel" kind="ghost" onPress={() => setExtTask(null)} style={{ flex: 1 }} />
+              <Btn label="Send to Head" kind="gold" busy={busyId === extTask?.id} disabled={reason.trim().length < 5} onPress={sendExt} style={{ flex: 1 }} />
+            </View>
+          </View>
+        </View>
+      </Modal>
+
+      <Modal visible={!!reviewTask} transparent animationType="fade" onRequestClose={() => setReviewTask(null)}>
+        <View style={st.overlay}>
+          <View style={st.sheet}>
+            <H>Review more-time request</H>
+            <Muted>{reviewTask?.name}</Muted>
+            <Muted>Asked by {reviewTask?.ext_by} · deadline {fmtDate(reviewTask?.deadline || '')}</Muted>
+            <Text style={[st.ext, { marginTop: 8 }]}>{reviewTask?.ext_reason}</Text>
+            <TextInput value={newDeadline} onChangeText={setNewDeadline} placeholder="New deadline (YYYY-MM-DD)" placeholderTextColor="#9A948A" style={[st.search, { marginTop: 12 }]} keyboardType="numbers-and-punctuation" />
+            <Btn label="Extend deadline" kind="green" busy={busyId === reviewTask?.id} onPress={() => review('Extend')} />
+            <View style={st.actions}>
+              <Btn label="Return back" kind="red" onPress={() => review('Return Back')} style={{ flex: 1 }} />
+              <Btn label="Done late" kind="primary" onPress={() => review('Done Late')} style={{ flex: 1 }} />
+            </View>
+            <Btn label="Close" kind="ghost" onPress={() => setReviewTask(null)} style={{ marginTop: 10 }} />
+          </View>
+        </View>
+      </Modal>
+    </View>
+  );
+}
+
+const st = StyleSheet.create({
+  head: { padding: 16, paddingBottom: 4 },
+  search: { borderWidth: 1, borderColor: C.line, borderRadius: 12, padding: 12, fontSize: 15, backgroundColor: '#fff', color: C.ink, marginBottom: 10 },
+  tabs: { flexDirection: 'row', backgroundColor: '#E9E4DB', borderRadius: 12, padding: 3 },
+  tab: { flex: 1, paddingVertical: 8, borderRadius: 10, alignItems: 'center' },
+  tabOn: { backgroundColor: '#fff' },
+  tabText: { fontSize: 12, fontWeight: '700', color: C.ink2 },
+  tabTextOn: { color: C.ink },
+  chip: { paddingHorizontal: 12, paddingVertical: 6, borderRadius: 20, backgroundColor: '#fff', borderWidth: 1, borderColor: C.line, marginRight: 6 },
+  chipOn: { backgroundColor: C.dark, borderColor: C.dark },
+  chipText: { fontSize: 13, fontWeight: '700', color: C.ink },
+  card: { backgroundColor: '#fff', borderRadius: 16, padding: 14, borderWidth: 1, borderColor: C.line, marginBottom: 10, gap: 3 },
+  rowTop: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 },
+  id: { fontSize: 12, fontWeight: '800', color: C.gold },
+  name: { fontSize: 16, fontWeight: '700', color: C.ink, marginBottom: 2 },
+  ext: { fontSize: 13, color: C.amber, fontWeight: '600', marginTop: 4 },
+  more: { marginTop: 8, paddingTop: 8, borderTopWidth: 1, borderTopColor: C.line, gap: 3 },
+  call: { fontSize: 15, fontWeight: '800', color: C.blue, paddingVertical: 4 },
+  actions: { flexDirection: 'row', gap: 8, marginTop: 10 },
+  overlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.45)', justifyContent: 'flex-end' },
+  sheet: { backgroundColor: '#fff', borderTopLeftRadius: 22, borderTopRightRadius: 22, padding: 20, paddingBottom: 32, gap: 4 },
+});

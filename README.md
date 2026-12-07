@@ -1,15 +1,19 @@
 # Elatio (Android)
 
-The Elatio app for the operations team. It opens the BuyerJourney dashboard
-(https://buyerjourney.workflowcloud.in) full-screen on the phone.
+The Elatio app for the operations team, on the BuyerJourney database (https://buyerjourney.workflowcloud.in).
+Same username and password as BuyerJourney.
 
-- Stays signed in between launches (cookies and site storage are kept).
-- Android back button goes back a page; press it twice on the first page to close.
-- Pages on workflowcloud.in stay in the app. Phone, WhatsApp, email, maps and other websites open in their own apps.
-- Shows a "Try again" screen when there is no internet.
-- File uploads (photos, documents) and downloads work as they do in Chrome.
+Screens:
+- **Daily Attendance**: Check In / Check Out with GPS. Late (over 5 min) and overtime use the same rules as the desktop.
+- **Daily Photo**: six items (Site Enter, Work Photo, Work Video, Subah Ki Baat, Hisab Site Wise, Site Exit).
+  Real photos and videos are uploaded to `Files/MobileApp/DailyPhoto/...` on the NAS and the tick is set in Daily Photo.
+- **Day Tracker**: "Reached a site" / "Leave this site" with GPS. Travel rows between sites and km are added automatically
+  (saved distances first, otherwise an estimate from GPS marked "approx").
+- **Task Manager**: own tasks, Mark done, Need more time. The Head reviews more-time requests and can filter by member.
+- **Head only**: Team Today and the full BuyerJourney website.
 
-The web address is `START_URL` at the top of `App.tsx`.
+Server side: the `/api/m/...` endpoints in BuyerJourney `app.py` (members can only read and write their own records).
+GPS points and uploaded files are logged in the `tblMobileLog` table.
 
 ## Get the APK
 
