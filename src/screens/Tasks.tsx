@@ -1,7 +1,28 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Alert, FlatList, Linking, Modal, Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { get, post, Task, User } from '../api';
-import { Btn, C, ErrorBox, fmtDate, H, Loading, Muted, Pill } from '../ui';
+import { Btn, C, ErrorBox, fmtDate, fmtTime, H, Loading, Muted, Pill } from '../ui';
+
+// done_date may be "YYYY-MM-DD" or "YYYY-MM-DD HH:MM[:SS]" (also with a "T").
+function doneTime(d: string) {
+  const m = /[ T](\d{1,2}:\d{2})/.exec(d || '');
+  return m ? m[1] : '';
+}
+
+const isDone = (t: Task) => t.status.toLowerCase().startsWith('done');
+
+// Late = finished after the deadline day, or on the deadline day after the deadline time (when both times are known).
+function isLate(t: Task) {
+  if (/late/i.test(t.status)) return true;
+  const day = (t.done_date || '').slice(0, 10);
+  if (!day || !t.deadline) return false;
+  if (day > t.deadline) return true;
+  if (day < t.deadline) return false;
+  const dt = doneTime(t.done_date);
+  if (!dt || !/^\d{1,2}:\d{2}/.test(t.time || '')) return false;
+  const mins = (x: string) => { const [h, mm] = x.split(':').map(Number); return h * 60 + mm; };
+  return mins(dt) > mins(t.time);
+}
 
 type Tab = 'Pending' | 'Today' | 'Done' | 'Ext';
 
@@ -44,7 +65,7 @@ export default function Tasks() {
     const q = search.trim().toLowerCase();
     return tasks
       .filter((t) => {
-        const done = t.status.toLowerCase() === 'done';
+        const done = isDone(t);
         if (member && t.assigned_to !== member) return false;
         if (tab === 'Pending' && done) return false;
         if (tab === 'Today' && (done || t.deadline !== today)) return false;
@@ -58,7 +79,7 @@ export default function Tasks() {
 
   const counts = useMemo(() => {
     const base = (tasks || []).filter((t) => !member || t.assigned_to === member);
-    const open = base.filter((t) => t.status.toLowerCase() !== 'done');
+    const open = base.filter((t) => !isDone(t));
     return { Pending: open.length, Today: open.filter((t) => t.deadline === today).length, Done: base.length - open.length, Ext: base.filter((t) => t.ext_status.toLowerCase() === 'requested').length };
   }, [tasks, member, today]);
 
@@ -150,23 +171,34 @@ export default function Tasks() {
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={async () => { setRefreshing(true); await load(); setRefreshing(false); }} colors={[C.gold]} />}
         ListEmptyComponent={<Muted style={{ textAlign: 'center', marginTop: 40 }}>No tasks here.</Muted>}
         renderItem={({ item: t }) => {
-          const done = t.status.toLowerCase() === 'done';
+          const done = isDone(t);
           const overdue = !done && !!t.deadline && t.deadline < today;
+          const late = done && isLate(t);
+          const dTime = doneTime(t.done_date);
           const ext = t.ext_status.toLowerCase();
           const pr = t.priority.toLowerCase();
           return (
-            <Pressable onPress={() => setOpen(open === t.id ? '' : t.id)} style={[st.card, overdue && { borderColor: C.red }]}>
+            <Pressable onPress={() => setOpen(open === t.id ? '' : t.id)} style={[st.card, (overdue || late) && { borderColor: C.red }]}>
               <View style={st.rowTop}>
                 <Text style={st.id}>{t.id}</Text>
                 <View style={{ flexDirection: 'row', gap: 6 }}>
                   {pr !== 'regular' && <Pill text={t.priority.toUpperCase()} tone={pr.includes('critical') ? 'red' : pr.includes('high') ? 'amber' : 'grey'} />}
-                  <Pill text={done ? 'DONE' : overdue ? 'OVERDUE' : t.deadline === today ? 'TODAY' : t.status.toUpperCase()} tone={done ? 'green' : overdue ? 'red' : t.deadline === today ? 'amber' : 'grey'} />
+                  <Pill text={late ? 'DONE LATE' : done ? 'DONE' : overdue ? 'OVERDUE' : t.deadline === today ? 'TODAY' : t.status.toUpperCase()} tone={late ? 'red' : done ? 'green' : overdue ? 'red' : t.deadline === today ? 'amber' : 'grey'} />
                 </View>
               </View>
               <Text style={st.name}>{t.name}</Text>
               {!!t.client && <Muted>🏢 {t.client}</Muted>}
               {user?.is_head && <Muted>👤 {t.assigned_to}</Muted>}
-              <Muted>{done ? `Done ${t.done_date ? fmtDate(t.done_date) : ''}` : `Deadline ${fmtDate(t.deadline)}${t.time ? ' · ' + t.time : ''}`}</Muted>
+              {done ? (
+                <>
+                  <Text style={[st.doneLine, late && st.lateLine]}>
+                    Done {t.done_date ? fmtDate(t.done_date) : ''}{dTime ? ' · ' + fmtTime(dTime) : ''}
+                  </Text>
+                  {late && <Text style={st.lateLine}>Deadline was {fmtDate(t.deadline)}{t.time ? ' · ' + fmtTime(t.time) : ''}</Text>}
+                </>
+              ) : (
+                <Muted>{`Deadline ${fmtDate(t.deadline)}${t.time ? ' · ' + t.time : ''}`}</Muted>
+              )}
               {ext === 'requested' && <Text style={st.ext}>⏳ More time asked by {t.ext_by}: {t.ext_reason}</Text>}
               {ext === 'extended' && <Text style={[st.ext, { color: C.green }]}>Deadline extended</Text>}
               {ext === 'rejected' && <Text style={[st.ext, { color: C.red }]}>Extension returned</Text>}
@@ -252,6 +284,8 @@ const st = StyleSheet.create({
   name: { fontSize: 16, fontWeight: '700', color: C.ink, marginBottom: 2 },
   ext: { fontSize: 13, color: C.amber, fontWeight: '600', marginTop: 4 },
   more: { marginTop: 8, paddingTop: 8, borderTopWidth: 1, borderTopColor: C.line, gap: 3 },
+  doneLine: { fontSize: 14, color: C.ink2 },
+  lateLine: { fontSize: 14, color: C.red, fontWeight: '700' },
   call: { fontSize: 15, fontWeight: '800', color: C.blue, paddingVertical: 4 },
   actions: { flexDirection: 'row', gap: 8, marginTop: 10 },
   overlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.45)', justifyContent: 'flex-end' },
