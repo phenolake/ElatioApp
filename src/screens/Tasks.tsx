@@ -178,7 +178,7 @@ export default function Tasks() {
           const ext = t.ext_status.toLowerCase();
           const pr = t.priority.toLowerCase();
           return (
-            <Pressable onPress={() => setOpen(open === t.id ? '' : t.id)} style={[st.card, (overdue || late) && { borderColor: C.red }]}>
+            <Pressable onPress={() => setOpen(open === t.id ? '' : t.id)} style={[st.card, overdue && { borderColor: C.red }, late && st.lateCard]}>
               <View style={st.rowTop}>
                 <Text style={st.id}>{t.id}</Text>
                 <View style={{ flexDirection: 'row', gap: 6 }}>
@@ -284,6 +284,7 @@ const st = StyleSheet.create({
   name: { fontSize: 16, fontWeight: '700', color: C.ink, marginBottom: 2 },
   ext: { fontSize: 13, color: C.amber, fontWeight: '600', marginTop: 4 },
   more: { marginTop: 8, paddingTop: 8, borderTopWidth: 1, borderTopColor: C.line, gap: 3 },
+  lateCard: { backgroundColor: '#F6D3CC', borderColor: C.red, borderWidth: 1.5 },
   doneLine: { fontSize: 14, color: C.ink2 },
   lateLine: { fontSize: 14, color: C.red, fontWeight: '700' },
   call: { fontSize: 15, fontWeight: '800', color: C.blue, paddingVertical: 4 },
