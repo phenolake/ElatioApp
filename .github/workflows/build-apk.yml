@@ -1,0 +1,65 @@
+# Builds Elatio.apk on every push (or from the Actions tab → Run workflow)
+# and publishes it as a GitHub Release, so the team can download it straight onto their phones.
+name: Build APK
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-apk
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      # GitHub's Ubuntu runners already include the Android SDK (ANDROID_HOME is set);
+      # Gradle downloads any missing platform or build-tools on its own.
+      - name: Accept Android licences
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+
+      - name: Install packages
+        run: npm ci
+
+      - name: Generate Android project
+        run: npx expo prebuild --platform android --no-install
+        env:
+          CI: 1
+
+      - name: Build APK
+        working-directory: android
+        run: ./gradlew assembleRelease --no-daemon -PreactNativeArchitectures=armeabi-v7a,arm64-v8a
+
+      - name: Name the APK
+        run: |
+          VERSION=$(node -p "require('./app.json').expo.version")
+          cp android/app/build/outputs/apk/release/app-release.apk "Elatio-${VERSION}-build${GITHUB_RUN_NUMBER}.apk"
+          echo "APK=Elatio-${VERSION}-build${GITHUB_RUN_NUMBER}.apk" >> $GITHUB_ENV
+
+      - name: Publish release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: build-${{ github.run_number }}
+          name: Elatio build ${{ github.run_number }}
+          body: |
+            Open this page on your phone and tap the .apk below to download and install Elatio.
+          files: ${{ env.APK }}
+          make_latest: true
