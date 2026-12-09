@@ -39,7 +39,13 @@ function netError(e: any): never {
 
 export async function get<T = any>(path: string): Promise<T> {
   try {
-    const res = await fetch(BASE + path, { credentials: 'include', headers: { Accept: 'application/json' } });
+    // Never reuse a stored copy: Android's HTTP cache was serving old attendance/task data.
+    const url = BASE + path + (path.includes('?') ? '&' : '?') + '_=' + Date.now();
+    const res = await fetch(url, {
+      credentials: 'include',
+      cache: 'no-store',
+      headers: { Accept: 'application/json', 'Cache-Control': 'no-cache, no-store', Pragma: 'no-cache' },
+    });
     return await handle(res);
   } catch (e) {
     netError(e);
