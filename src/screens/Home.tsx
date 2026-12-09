@@ -3,7 +3,7 @@ import { Alert, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } 
 import { get, Me, post, Task } from '../api';
 import { C, ErrorBox, fmtDate, fmtTime, Loading, Pill } from '../ui';
 
-export type Route = 'attendance' | 'photos' | 'tracker' | 'tasks' | 'team' | 'web';
+export type Route = 'attendance' | 'photos' | 'tracker' | 'tasks' | 'team' | 'web' | 'payment';
 
 export default function Home({ go, onLogout }: { go: (r: Route) => void; onLogout: () => void }) {
   const [me, setMe] = useState<Me | null>(null);
@@ -106,6 +106,10 @@ export default function Home({ go, onLogout }: { go: (r: Route) => void; onLogou
         status={tasks ? `${tasks.pending} pending · ${tasks.today} due today` : 'Loading…'}
         pill={tasks && tasks.overdue ? { t: `${tasks.overdue} OVERDUE`, tone: 'red' } : { t: 'ON TRACK', tone: 'green' }}
       />
+
+      {/operation|execution/i.test(me.user.team || '') && (
+        <Tile title="Supervisor Payment" icon="💰" onPress={() => go('payment')} status="Update your daily expenses" />
+      )}
 
       {me.user.is_head && (
         <>

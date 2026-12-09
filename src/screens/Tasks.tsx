@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Alert, FlatList, Linking, Modal, Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
-import { get, post, Task, User } from '../api';
+import { Alert, FlatList, Image, Linking, Modal, Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { BASE, get, post, Task, User } from '../api';
+import { chooseSource, pickMedia, uploadMedia } from '../media';
 import { Btn, C, ErrorBox, fmtDate, fmtTime, H, Loading, Muted, Pill } from '../ui';
 
 // done_date may be "YYYY-MM-DD" or "YYYY-MM-DD HH:MM[:SS]" (also with a "T").
@@ -8,6 +9,9 @@ function doneTime(d: string) {
   const m = /[ T](\d{1,2}:\d{2})/.exec(d || '');
   return m ? m[1] : '';
 }
+
+const hasKind = (t: Task, kind: 'photo' | 'video') => (t.files || []).some((f) => f.kind === kind);
+const missingProof = (t: Task) => [t.photo_required && !hasKind(t, 'photo') ? 'photo' : '', t.video_required && !hasKind(t, 'video') ? 'video' : ''].filter(Boolean);
 
 const isDone = (t: Task) => t.status.toLowerCase().startsWith('done');
 
@@ -83,7 +87,30 @@ export default function Tasks() {
     return { Pending: open.length, Today: open.filter((t) => t.deadline === today).length, Done: base.length - open.length, Ext: base.filter((t) => t.ext_status.toLowerCase() === 'requested').length };
   }, [tasks, member, today]);
 
-  const markDone = (t: Task) =>
+  const attach = async (t: Task, kind: 'photo' | 'video') => {
+    const video = kind === 'video';
+    const source = await chooseSource(video);
+    if (!source) return;
+    setErr('');
+    try {
+      const a = await pickMedia(video, source);
+      if (!a) return;
+      setBusyId(`${t.id}:${kind}`);
+      await uploadMedia('/api/m/tasks/attach', a, video, `${t.id}_${kind}`, { id: t.id, kind });
+      await load();
+    } catch (e: any) {
+      Alert.alert('Could not upload', e.message);
+    } finally {
+      setBusyId('');
+    }
+  };
+
+  const markDone = (t: Task) => {
+    const missing = missingProof(t);
+    if (missing.length) {
+      Alert.alert('Proof needed', `Attach a ${missing.join(' and a ')} for this task first. Then mark it done.`);
+      return;
+    }
     Alert.alert('Mark as done?', t.name, [
       { text: 'Cancel', style: 'cancel' },
       {
@@ -102,6 +129,7 @@ export default function Tasks() {
         },
       },
     ]);
+  };
 
   const sendExt = async () => {
     if (!extTask) return;
@@ -202,6 +230,28 @@ export default function Tasks() {
               {ext === 'requested' && <Text style={st.ext}>⏳ More time asked by {t.ext_by}: {t.ext_reason}</Text>}
               {ext === 'extended' && <Text style={[st.ext, { color: C.green }]}>Deadline extended</Text>}
               {ext === 'rejected' && <Text style={[st.ext, { color: C.red }]}>Extension returned</Text>}
+              {(t.photo_required || t.video_required) && (
+                <View style={st.proofRow}>
+                  {t.photo_required && <Pill text={hasKind(t, 'photo') ? '📷 PHOTO ✓' : '📷 PHOTO NEEDED'} tone={hasKind(t, 'photo') ? 'green' : done ? 'grey' : 'amber'} />}
+                  {t.video_required && <Pill text={hasKind(t, 'video') ? '🎥 VIDEO ✓' : '🎥 VIDEO NEEDED'} tone={hasKind(t, 'video') ? 'green' : done ? 'grey' : 'amber'} />}
+                </View>
+              )}
+              {!!t.files?.length && (
+                <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginTop: 8 }}>
+                  {t.files.map((f) => (
+                    <View key={f.id} style={st.thumbWrap}>
+                      {f.is_video ? (
+                        <View style={[st.thumb, st.vid]}>
+                          <Text style={{ fontSize: 22 }}>▶</Text>
+                        </View>
+                      ) : (
+                        <Image source={{ uri: `${BASE}/api/m/file/${f.id}` }} style={st.thumb} />
+                      )}
+                      <Text style={st.thumbTime}>{fmtTime(f.time)}</Text>
+                    </View>
+                  ))}
+                </ScrollView>
+              )}
               {open === t.id && (
                 <View style={st.more}>
                   {!!t.contact && <Muted>Contact: {t.contact}</Muted>}
@@ -214,6 +264,12 @@ export default function Tasks() {
                   {!!t.category && <Muted>Related to: {t.category}</Muted>}
                   {!!t.remarks && <Muted>Remarks: {t.remarks}</Muted>}
                   <Muted>Task date: {fmtDate(t.task_date)}</Muted>
+                </View>
+              )}
+              {!done && (
+                <View style={st.actions}>
+                  <Btn label="📷 Attach photo" kind="ghost" busy={busyId === `${t.id}:photo`} disabled={!!busyId} onPress={() => attach(t, 'photo')} style={{ flex: 1 }} />
+                  <Btn label="🎥 Attach video" kind="ghost" busy={busyId === `${t.id}:video`} disabled={!!busyId} onPress={() => attach(t, 'video')} style={{ flex: 1 }} />
                 </View>
               )}
               {!done && (
@@ -284,6 +340,11 @@ const st = StyleSheet.create({
   name: { fontSize: 16, fontWeight: '700', color: C.ink, marginBottom: 2 },
   ext: { fontSize: 13, color: C.amber, fontWeight: '600', marginTop: 4 },
   more: { marginTop: 8, paddingTop: 8, borderTopWidth: 1, borderTopColor: C.line, gap: 3 },
+  proofRow: { flexDirection: 'row', gap: 6, marginTop: 6, flexWrap: 'wrap' },
+  thumbWrap: { marginRight: 8, alignItems: 'center' },
+  thumb: { width: 64, height: 64, borderRadius: 10, backgroundColor: C.line },
+  vid: { alignItems: 'center', justifyContent: 'center' },
+  thumbTime: { fontSize: 11, color: C.ink2, marginTop: 2 },
   lateCard: { backgroundColor: '#F6D3CC', borderColor: C.red, borderWidth: 1.5 },
   doneLine: { fontSize: 14, color: C.ink2 },
   lateLine: { fontSize: 14, color: C.red, fontWeight: '700' },

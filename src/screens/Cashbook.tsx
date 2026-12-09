@@ -1,0 +1,386 @@
+// Supervisor Payment (cash book) for the Operations team.
+// Same tblPayments as the website's Supervisor Payment dashboard. New entries are Pending until Admin approves them.
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Alert, FlatList, Modal, Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { del, get, post } from '../api';
+import { Btn, C, Card, ErrorBox, fmtDate, H, Loading, Muted, Pill } from '../ui';
+
+type Book = { id: string; name: string };
+type Entry = {
+  id: number; date: string; type: string; label: string; payee: string; amount: number; in: boolean; mode: string;
+  client: string; description: string; status: string; reject_reason: string; created_by: string; created_at: string;
+};
+type Data = {
+  books: Book[]; message?: string; book?: Book; summary?: { in: number; out: number; balance: number }; entries?: Entry[];
+  lists?: { heads: string[]; contractors: string[]; clients: { id: string; name: string }[]; supervisors: Book[] };
+};
+type Tab = 'All' | 'Pending' | 'Approved' | 'Rejected';
+const TYPES = [
+  { type: 'PROJECT_EXPENSE', label: 'Site Expense', payee: 'Expense name' },
+  { type: 'CONTRACTOR_PAYMENT', label: 'Contractor Payment', payee: 'Contractor' },
+  { type: 'VENDOR_PAYMENT', label: 'Vendor Payment', payee: 'Vendor name' },
+  { type: 'CASH_TRANSFER', label: 'Transfer to supervisor', payee: 'Given to' },
+] as const;
+const MODES = ['Cash', 'UPI', 'Bank Transfer', 'Cheque'];
+
+export const rupees = (n: number) => '₹' + (Math.round(n * 100) / 100).toLocaleString('en-IN', { minimumFractionDigits: 0, maximumFractionDigits: 2 });
+
+function ymd(d: Date) {
+  const p = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+}
+
+export default function Cashbook() {
+  const [data, setData] = useState<Data | null>(null);
+  const [bookId, setBookId] = useState('');
+  const [tab, setTab] = useState<Tab>('All');
+  const [err, setErr] = useState('');
+  const [refreshing, setRefreshing] = useState(false);
+  const [adding, setAdding] = useState(false);
+  const [busyId, setBusyId] = useState(0);
+
+  const load = useCallback(async (book = bookId) => {
+    setErr('');
+    try {
+      const r = await get<Data>('/api/m/cashbook' + (book ? `?book=${encodeURIComponent(book)}` : ''));
+      setData(r);
+      if (r.book) setBookId(r.book.id);
+    } catch (e: any) {
+      setErr(e.message);
+    }
+  }, [bookId]);
+
+  useEffect(() => {
+    load('');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const entries = data?.entries || [];
+  const counts = useMemo(() => ({
+    All: entries.length,
+    Pending: entries.filter((e) => e.status === 'Pending').length,
+    Approved: entries.filter((e) => e.status === 'Approved').length,
+    Rejected: entries.filter((e) => e.status === 'Rejected').length,
+  }), [entries]);
+  const list = tab === 'All' ? entries : entries.filter((e) => e.status === tab);
+  const today = ymd(new Date());
+  const todayOut = entries.filter((e) => e.date === today && !e.in && e.status !== 'Rejected').reduce((s, e) => s + e.amount, 0);
+
+  const remove = (e: Entry) =>
+    Alert.alert('Delete this entry?', `${e.label} · ${rupees(e.amount)}`, [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Delete',
+        style: 'destructive',
+        onPress: async () => {
+          setBusyId(e.id);
+          try {
+            await del(`/api/m/cashbook/${e.id}`);
+            await load();
+          } catch (x: any) {
+            Alert.alert('Could not delete', x.message);
+          } finally {
+            setBusyId(0);
+          }
+        },
+      },
+    ]);
+
+  if (!data) return err ? <View style={{ padding: 16 }}><ErrorBox text={err} onRetry={() => load()} /></View> : <Loading />;
+  if (!data.books.length)
+    return (
+      <View style={{ padding: 16 }}>
+        <Card>
+          <H>No cash book yet</H>
+          <Muted>{data.message}</Muted>
+        </Card>
+      </View>
+    );
+
+  const s = data.summary!;
+  return (
+    <View style={{ flex: 1, backgroundColor: C.bg }}>
+      <FlatList
+        data={list}
+        keyExtractor={(e) => String(e.id)}
+        contentContainerStyle={{ padding: 16, paddingBottom: 110 }}
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={async () => { setRefreshing(true); await load(); setRefreshing(false); }} colors={[C.gold]} />}
+        ListHeaderComponent={
+          <>
+            <ErrorBox text={err} />
+            {data.books.length > 1 && (
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginBottom: 10 }}>
+                {data.books.map((b) => (
+                  <Pressable key={b.id} onPress={() => { setBookId(b.id); load(b.id); }} style={[st.chip, bookId === b.id && st.chipOn]}>
+                    <Text style={[st.chipText, bookId === b.id && { color: '#fff' }]}>{b.name}</Text>
+                  </Pressable>
+                ))}
+              </ScrollView>
+            )}
+            <View style={st.bookCard}>
+              <Text style={st.bookName}>{data.book?.name} · Cash Book</Text>
+              <View style={st.sumRow}>
+                <View style={{ flex: 1 }}>
+                  <Text style={st.sumLabel}>IN</Text>
+                  <Text style={[st.sumVal, { color: '#7BD9A6' }]}>+{rupees(s.in)}</Text>
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={st.sumLabel}>OUT</Text>
+                  <Text style={[st.sumVal, { color: '#F29B8B' }]}>−{rupees(s.out)}</Text>
+                </View>
+              </View>
+              <View style={st.balRow}>
+                <Text style={st.balLabel}>Net balance</Text>
+                <Text style={[st.balVal, s.balance < 0 && { color: '#F29B8B' }]}>{rupees(s.balance)}</Text>
+              </View>
+              <Text style={st.note}>Balance counts approved entries only · Spent today {rupees(todayOut)}</Text>
+            </View>
+            <View style={st.tabs}>
+              {(['All', 'Pending', 'Approved', 'Rejected'] as Tab[]).map((k) => (
+                <Pressable key={k} onPress={() => setTab(k)} style={[st.tab, tab === k && st.tabOn]}>
+                  <Text style={[st.tabText, tab === k && st.tabTextOn, k === 'Rejected' && counts.Rejected > 0 && { color: C.red }]}>
+                    {k} {counts[k]}
+                  </Text>
+                </Pressable>
+              ))}
+            </View>
+          </>
+        }
+        ListEmptyComponent={<Muted style={{ textAlign: 'center', marginTop: 30 }}>No entries in the last 60 days.</Muted>}
+        renderItem={({ item: e }) => {
+          const canDelete = e.status !== 'Approved';
+          return (
+            <View style={[st.row, e.status === 'Rejected' && { borderColor: C.red, backgroundColor: '#FBEDEA' }]}>
+              <View style={{ flex: 1, gap: 2 }}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                  <Text style={st.rowDate}>{fmtDate(e.date)}</Text>
+                  <Pill text={e.status.toUpperCase()} tone={e.status === 'Approved' ? 'green' : e.status === 'Rejected' ? 'red' : 'amber'} />
+                </View>
+                <Text style={st.rowLabel}>{e.label}</Text>
+                {!!e.payee && e.type !== 'CASH_TRANSFER' && <Muted>{e.payee}</Muted>}
+                {!!e.client && <Muted>🏢 {data.lists?.clients.find((c) => c.id === e.client)?.name || e.client}</Muted>}
+                {!!e.description && <Muted>{e.description}</Muted>}
+                {e.status === 'Rejected' && !!e.reject_reason && <Text style={st.reject}>Rejected: {e.reject_reason}</Text>}
+                {canDelete && (
+                  <Text style={st.delete} onPress={() => remove(e)}>
+                    {busyId === e.id ? 'Deleting…' : 'Delete'}
+                  </Text>
+                )}
+              </View>
+              <Text style={[st.amount, { color: e.in ? C.green : C.red }]}>
+                {e.in ? '+' : '−'}
+                {rupees(e.amount)}
+              </Text>
+            </View>
+          );
+        }}
+      />
+      <View style={st.fabWrap}>
+        <Btn label="+ Add expense" kind="gold" big onPress={() => setAdding(true)} />
+      </View>
+      {adding && data.book && (
+        <AddEntry
+          book={data.book}
+          lists={data.lists!}
+          onClose={() => setAdding(false)}
+          onSaved={async () => {
+            setAdding(false);
+            setTab('All');
+            await load();
+          }}
+        />
+      )}
+    </View>
+  );
+}
+
+function AddEntry({ book, lists, onClose, onSaved }: { book: Book; lists: NonNullable<Data['lists']>; onClose: () => void; onSaved: () => void }) {
+  const [type, setType] = useState<(typeof TYPES)[number]['type']>('PROJECT_EXPENSE');
+  const [date, setDate] = useState(ymd(new Date()));
+  const [client, setClient] = useState<{ id: string; name: string } | null>(null);
+  const [payee, setPayee] = useState<{ id: string; name: string } | null>(null);
+  const [vendor, setVendor] = useState('');
+  const [amount, setAmount] = useState('');
+  const [mode, setMode] = useState('Cash');
+  const [desc, setDesc] = useState('');
+  const [picker, setPicker] = useState<'client' | 'payee' | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+  const t = TYPES.find((x) => x.type === type)!;
+  const yesterday = ymd(new Date(Date.now() - 86400000));
+
+  const payeeOptions = type === 'PROJECT_EXPENSE' ? lists.heads.map((h) => ({ id: h, name: h }))
+    : type === 'CONTRACTOR_PAYMENT' ? lists.contractors.map((h) => ({ id: h, name: h }))
+    : type === 'CASH_TRANSFER' ? lists.supervisors : [];
+
+  const save = async () => {
+    setErr('');
+    const amt = parseFloat(amount.replace(/,/g, ''));
+    const payeeVal = type === 'VENDOR_PAYMENT' ? vendor.trim() : payee?.id || '';
+    if (!(amt > 0)) return setErr('Enter the amount.');
+    if (!payeeVal) return setErr(`Choose ${t.payee.toLowerCase()}.`);
+    if (type !== 'CASH_TRANSFER' && !client) return setErr('Choose the client / site.');
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return setErr('Enter the date as YYYY-MM-DD.');
+    setBusy(true);
+    try {
+      await post('/api/m/cashbook', { book: book.id, type, date, payee: payeeVal, client_id: client?.id || '', amount: amt, mode, description: desc.trim() });
+      onSaved();
+    } catch (e: any) {
+      setErr(e.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Modal visible transparent animationType="slide" onRequestClose={onClose}>
+      <View style={st.overlay}>
+        <View style={st.sheet}>
+          <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ gap: 10, paddingBottom: 10 }}>
+            <H>Add expense · {book.name}</H>
+            <Text style={st.label}>TYPE</Text>
+            <View style={st.wrap}>
+              {TYPES.map((x) => (
+                <Pressable key={x.type} onPress={() => { setType(x.type); setPayee(null); }} style={[st.chip, type === x.type && st.chipOn]}>
+                  <Text style={[st.chipText, type === x.type && { color: '#fff' }]}>{x.label}</Text>
+                </Pressable>
+              ))}
+            </View>
+
+            <Text style={st.label}>DATE</Text>
+            <View style={[st.wrap, { alignItems: 'center' }]}>
+              <Pressable onPress={() => setDate(ymd(new Date()))} style={[st.chip, date === ymd(new Date()) && st.chipOn]}>
+                <Text style={[st.chipText, date === ymd(new Date()) && { color: '#fff' }]}>Today</Text>
+              </Pressable>
+              <Pressable onPress={() => setDate(yesterday)} style={[st.chip, date === yesterday && st.chipOn]}>
+                <Text style={[st.chipText, date === yesterday && { color: '#fff' }]}>Yesterday</Text>
+              </Pressable>
+              <TextInput value={date} onChangeText={setDate} placeholder="YYYY-MM-DD" placeholderTextColor="#9A948A" style={[st.input, { flex: 1, minWidth: 120, marginBottom: 0 }]} keyboardType="numbers-and-punctuation" />
+            </View>
+
+            {type !== 'CASH_TRANSFER' && (
+              <>
+                <Text style={st.label}>CLIENT / SITE</Text>
+                <Pressable onPress={() => setPicker('client')} style={st.select}>
+                  <Text style={[st.selectText, !client && { color: '#9A948A' }]}>{client?.name || 'Choose client / site'}</Text>
+                  <Text style={st.caret}>▾</Text>
+                </Pressable>
+              </>
+            )}
+
+            <Text style={st.label}>{t.payee.toUpperCase()}</Text>
+            {type === 'VENDOR_PAYMENT' ? (
+              <TextInput value={vendor} onChangeText={setVendor} placeholder="Vendor / shop name" placeholderTextColor="#9A948A" style={st.input} />
+            ) : (
+              <Pressable onPress={() => setPicker('payee')} style={st.select}>
+                <Text style={[st.selectText, !payee && { color: '#9A948A' }]}>{payee?.name || `Choose ${t.payee.toLowerCase()}`}</Text>
+                <Text style={st.caret}>▾</Text>
+              </Pressable>
+            )}
+
+            <Text style={st.label}>AMOUNT (₹)</Text>
+            <TextInput value={amount} onChangeText={setAmount} placeholder="0" placeholderTextColor="#9A948A" keyboardType="decimal-pad" style={[st.input, { fontSize: 22, fontWeight: '800' }]} />
+
+            <Text style={st.label}>PAID BY</Text>
+            <View style={st.wrap}>
+              {MODES.map((m) => (
+                <Pressable key={m} onPress={() => setMode(m)} style={[st.chip, mode === m && st.chipOn]}>
+                  <Text style={[st.chipText, mode === m && { color: '#fff' }]}>{m === 'Bank Transfer' ? 'Bank' : m}</Text>
+                </Pressable>
+              ))}
+            </View>
+
+            <Text style={st.label}>DETAILS</Text>
+            <TextInput value={desc} onChangeText={setDesc} placeholder="What was it for? (e.g. Rapido to Sector 50 site)" placeholderTextColor="#9A948A" multiline style={[st.input, { height: 80, textAlignVertical: 'top' }]} />
+
+            <ErrorBox text={err} />
+            <Muted>Goes to Admin for approval. It counts in your balance once approved.</Muted>
+            <View style={{ flexDirection: 'row', gap: 8 }}>
+              <Btn label="Cancel" kind="ghost" onPress={onClose} style={{ flex: 1 }} />
+              <Btn label="Save" kind="gold" busy={busy} onPress={save} style={{ flex: 2 }} />
+            </View>
+          </ScrollView>
+        </View>
+      </View>
+      {picker && (
+        <SearchPicker
+          title={picker === 'client' ? 'Client / site' : t.payee}
+          options={picker === 'client' ? lists.clients : payeeOptions}
+          onPick={(o) => {
+            if (picker === 'client') setClient(o);
+            else setPayee(o);
+            setPicker(null);
+          }}
+          onClose={() => setPicker(null)}
+        />
+      )}
+    </Modal>
+  );
+}
+
+function SearchPicker({ title, options, onPick, onClose }: { title: string; options: { id: string; name: string }[]; onPick: (o: { id: string; name: string }) => void; onClose: () => void }) {
+  const [q, setQ] = useState('');
+  const shown = useMemo(() => {
+    const s = q.trim().toLowerCase();
+    return s ? options.filter((o) => o.name.toLowerCase().includes(s)) : options;
+  }, [q, options]);
+  return (
+    <Modal visible transparent animationType="fade" onRequestClose={onClose}>
+      <View style={st.overlay}>
+        <View style={[st.sheet, { height: '80%' }]}>
+          <H>{title}</H>
+          <TextInput value={q} onChangeText={setQ} autoFocus placeholder="Search…" placeholderTextColor="#9A948A" style={[st.input, { marginTop: 8 }]} />
+          <FlatList
+            data={shown}
+            keyExtractor={(o) => o.id}
+            keyboardShouldPersistTaps="handled"
+            ListEmptyComponent={<Muted style={{ textAlign: 'center', marginTop: 20 }}>Nothing found. Ask Admin to add it on the website.</Muted>}
+            renderItem={({ item }) => (
+              <Pressable onPress={() => onPick(item)} style={st.option}>
+                <Text style={st.optionText}>{item.name}</Text>
+              </Pressable>
+            )}
+          />
+          <Btn label="Close" kind="ghost" onPress={onClose} style={{ marginTop: 8 }} />
+        </View>
+      </View>
+    </Modal>
+  );
+}
+
+const st = StyleSheet.create({
+  bookCard: { backgroundColor: C.dark, borderRadius: 18, padding: 18, marginBottom: 12 },
+  bookName: { color: '#fff', fontSize: 17, fontWeight: '800', marginBottom: 12 },
+  sumRow: { flexDirection: 'row', gap: 10 },
+  sumLabel: { color: '#A9A39A', fontSize: 11, fontWeight: '800', letterSpacing: 0.5 },
+  sumVal: { fontSize: 18, fontWeight: '800', marginTop: 2 },
+  balRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginTop: 14, paddingTop: 12, borderTopWidth: 1, borderTopColor: '#3A3A3C' },
+  balLabel: { color: '#D8D3CB', fontSize: 15, fontWeight: '700' },
+  balVal: { color: '#7BD9A6', fontSize: 24, fontWeight: '900' },
+  note: { color: '#8E887F', fontSize: 12, marginTop: 8 },
+  tabs: { flexDirection: 'row', backgroundColor: '#E9E4DB', borderRadius: 12, padding: 3, marginBottom: 10 },
+  tab: { flex: 1, paddingVertical: 8, borderRadius: 10, alignItems: 'center' },
+  tabOn: { backgroundColor: '#fff' },
+  tabText: { fontSize: 12, fontWeight: '700', color: C.ink2 },
+  tabTextOn: { color: C.ink },
+  row: { flexDirection: 'row', gap: 10, backgroundColor: '#fff', borderRadius: 14, padding: 14, borderWidth: 1, borderColor: C.line, marginBottom: 8 },
+  rowDate: { fontSize: 12, fontWeight: '800', color: C.gold },
+  rowLabel: { fontSize: 15, fontWeight: '800', color: C.ink },
+  amount: { fontSize: 16, fontWeight: '900' },
+  reject: { fontSize: 13, color: C.red, fontWeight: '700' },
+  delete: { fontSize: 13, color: C.red, fontWeight: '800', marginTop: 4, alignSelf: 'flex-start', paddingVertical: 2 },
+  fabWrap: { position: 'absolute', left: 16, right: 16, bottom: 20 },
+  overlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.45)', justifyContent: 'flex-end' },
+  sheet: { backgroundColor: '#fff', borderTopLeftRadius: 22, borderTopRightRadius: 22, padding: 20, paddingBottom: 28, maxHeight: '92%' },
+  label: { fontSize: 11, fontWeight: '800', color: C.ink2, letterSpacing: 0.5, marginTop: 4 },
+  wrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
+  chip: { paddingHorizontal: 12, paddingVertical: 8, borderRadius: 20, backgroundColor: '#fff', borderWidth: 1, borderColor: C.line, marginRight: 6 },
+  chipOn: { backgroundColor: C.dark, borderColor: C.dark },
+  chipText: { fontSize: 13, fontWeight: '700', color: C.ink },
+  input: { borderWidth: 1, borderColor: C.line, borderRadius: 12, padding: 12, fontSize: 15, backgroundColor: '#fff', color: C.ink },
+  select: { flexDirection: 'row', alignItems: 'center', borderWidth: 1, borderColor: C.line, borderRadius: 12, padding: 12 },
+  selectText: { flex: 1, fontSize: 15, color: C.ink },
+  caret: { fontSize: 16, color: C.ink2 },
+  option: { paddingVertical: 14, borderBottomWidth: 1, borderBottomColor: C.line },
+  optionText: { fontSize: 15, color: C.ink },
+});

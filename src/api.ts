@@ -66,6 +66,15 @@ export async function post<T = any>(path: string, body: any): Promise<T> {
   }
 }
 
+export async function del<T = any>(path: string): Promise<T> {
+  try {
+    const res = await fetch(BASE + path, { method: 'DELETE', credentials: 'include', headers: { Accept: 'application/json' } });
+    return await handle(res);
+  } catch (e) {
+    netError(e);
+  }
+}
+
 export async function upload<T = any>(path: string, file: { uri: string; name: string; type: string }, fields: Record<string, string>): Promise<T> {
   const fd = new FormData();
   Object.entries(fields).forEach(([k, v]) => fd.append(k, v));
@@ -123,4 +132,8 @@ export type Task = {
   ext_status: string;
   ext_reason: string;
   ext_by: string;
+  photo_required?: boolean;
+  video_required?: boolean;
+  files?: TaskFile[];
 };
+export type TaskFile = { id: number; kind: 'photo' | 'video' | string; date: string; time: string; is_video: boolean; by: string };

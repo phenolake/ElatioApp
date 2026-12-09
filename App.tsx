@@ -7,6 +7,7 @@ import { BackHandler, Pressable, StyleSheet, Text, ToastAndroid, View } from 're
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { get, LoginRequired, Me, setLoginRequiredHandler, User } from './src/api';
 import Attendance from './src/screens/Attendance';
+import Cashbook from './src/screens/Cashbook';
 import Home, { Route } from './src/screens/Home';
 import Login from './src/screens/Login';
 import Photos from './src/screens/Photos';
@@ -27,6 +28,7 @@ const TITLES: Record<string, string> = {
   tasks: 'Task Manager',
   team: 'Team Today',
   web: 'BuyerJourney',
+  payment: 'Supervisor Payment',
 };
 
 function Main() {
@@ -107,6 +109,7 @@ function Main() {
   else if (here.route === 'tasks') body = <Tasks />;
   else if (here.route === 'team') body = <Team open={(route, u) => push({ route, user: u })} />;
   else if (here.route === 'web') body = <Web onExit={back} />;
+  else if (here.route === 'payment') body = <Cashbook />;
 
   const showBar = !!user && here.route !== 'home';
   const dark = !user && !checking;
