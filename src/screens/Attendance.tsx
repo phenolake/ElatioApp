@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Alert, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { Attendance as Att, get, post } from '../api';
+import { Alert, Image, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Attendance as Att, BASE, get, post } from '../api';
 import { getFix } from '../gps';
+import { pickMedia, uploadReady } from '../media';
+import { stampCameraPhoto } from '../stamp';
 import { Btn, C, Card, ErrorBox, fmtDate, fmtTime, H, Loading, Muted, Pill } from '../ui';
 
 type Row = { date: string; time_in: string; time_out: string; status: string; late_by: string; overtime: string };
@@ -13,15 +15,17 @@ export default function Attendance({ viewUser }: { viewUser?: string }) {
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState('');
   const [refreshing, setRefreshing] = useState(false);
+  const [selfies, setSelfies] = useState<{ id: number; kind: string; time: string }[]>([]);
   const readOnly = !!viewUser;
 
   const load = useCallback(async () => {
     setErr('');
     try {
       const q = viewUser ? `?user=${encodeURIComponent(viewUser)}` : '';
-      const [r, me] = await Promise.all([get<{ today: Att; rows: Row[] }>('/api/m/attendance' + q), viewUser ? null : get('/api/m/me')]);
+      const [r, me] = await Promise.all([get<{ today: Att; rows: Row[]; selfies?: { id: number; kind: string; time: string }[] }>('/api/m/attendance' + q), viewUser ? null : get('/api/m/me')]);
       setToday(r.today);
       setRows(r.rows);
+      setSelfies(r.selfies || []);
       if (me) setShift(me.shift);
     } catch (e: any) {
       setErr(e.message);
@@ -38,8 +42,18 @@ export default function Attendance({ viewUser }: { viewUser?: string }) {
       setBusy(action);
       try {
         const fix = await getFix();
+        // Selfie with the GPS stamp (front camera). Cancelling the camera cancels the check in / out.
+        const a = await pickMedia(false, 'camera', true);
+        if (!a) return;
+        const stamped = await stampCameraPhoto({ uri: a.uri, width: a.width, height: a.height }, fix);
+        if (!stamped) return;
         const r = await post<{ attendance: Att }>('/api/m/attendance', { action, lat: fix.lat, lng: fix.lng, accuracy: fix.accuracy });
         setToday(r.attendance);
+        try {
+          await uploadReady('/api/m/attendance/selfie', { uri: stamped.uri, name: `check${action}.jpg`, type: 'image/jpeg', fix }, { action });
+        } catch (e: any) {
+          Alert.alert('Selfie not uploaded', `Your ${action === 'in' ? 'check in' : 'check out'} is saved, but the selfie could not be sent: ${e.message}`);
+        }
         load();
       } catch (e: any) {
         setErr(e.message);
@@ -76,6 +90,16 @@ export default function Attendance({ viewUser }: { viewUser?: string }) {
             <Text style={st.boxVal}>{today?.time_out ? fmtTime(today.time_out) : '--'}</Text>
           </View>
         </View>
+        {!!selfies.length && (
+          <View style={{ flexDirection: 'row', gap: 10, marginBottom: 10 }}>
+            {selfies.slice(-2).map((p) => (
+              <View key={p.id} style={{ alignItems: 'center' }}>
+                <Image source={{ uri: `${BASE}/api/m/file/${p.id}` }} style={st.selfie} />
+                <Text style={st.selfieCap}>{p.kind === 'in' ? 'Check in' : 'Check out'} · {fmtTime(p.time)}</Text>
+              </View>
+            ))}
+          </View>
+        )}
         {today?.status === 'Late' && <Pill text={`LATE BY ${today.late_by}`} tone="red" />}
         {!!today?.overtime && <Muted style={{ marginTop: 6 }}>Overtime: {today.overtime}</Muted>}
         {!readOnly && (
@@ -87,7 +111,7 @@ export default function Attendance({ viewUser }: { viewUser?: string }) {
             ) : (
               <Muted style={{ textAlign: 'center' }}>Attendance done for today ✓</Muted>
             )}
-            <Muted style={{ marginTop: 8, textAlign: 'center', fontSize: 12 }}>Your GPS location is saved with every check in and check out.</Muted>
+            <Muted style={{ marginTop: 8, textAlign: 'center', fontSize: 12 }}>A selfie with your GPS location is taken at every check in and check out.</Muted>
           </View>
         )}
       </Card>
@@ -109,6 +133,8 @@ export default function Attendance({ viewUser }: { viewUser?: string }) {
 }
 
 const st = StyleSheet.create({
+  selfie: { width: 96, height: 128, borderRadius: 10, backgroundColor: C.line },
+  selfieCap: { fontSize: 11, color: C.ink2, marginTop: 3 },
   row2: { flexDirection: 'row', gap: 10, marginVertical: 12 },
   box: { flex: 1, backgroundColor: C.bg, borderRadius: 12, padding: 12 },
   boxLabel: { fontSize: 11, fontWeight: '800', color: C.ink2, letterSpacing: 0.5 },

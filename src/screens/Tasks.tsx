@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Alert, FlatList, Image, Linking, Modal, Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { BASE, get, post, Task, User } from '../api';
-import { chooseSource, pickMedia, uploadMedia } from '../media';
+import { chooseSource, pickMedia, prepareMedia, uploadReady } from '../media';
 import { Btn, C, ErrorBox, fmtDate, fmtTime, H, Loading, Muted, Pill } from '../ui';
 
 // done_date may be "YYYY-MM-DD" or "YYYY-MM-DD HH:MM[:SS]" (also with a "T").
@@ -95,8 +95,10 @@ export default function Tasks() {
     try {
       const a = await pickMedia(video, source);
       if (!a) return;
+      const ready = await prepareMedia(a, video, source === 'camera', `${t.id}_${kind}`);
+      if (!ready) return;
       setBusyId(`${t.id}:${kind}`);
-      await uploadMedia('/api/m/tasks/attach', a, video, `${t.id}_${kind}`, { id: t.id, kind });
+      await uploadReady('/api/m/tasks/attach', ready, { id: t.id, kind });
       await load();
     } catch (e: any) {
       Alert.alert('Could not upload', e.message);

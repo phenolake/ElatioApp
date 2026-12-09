@@ -7,6 +7,7 @@ import { BackHandler, Pressable, StyleSheet, Text, ToastAndroid, View } from 're
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { get, LoginRequired, Me, setLoginRequiredHandler, User } from './src/api';
 import Attendance from './src/screens/Attendance';
+import { StampHost } from './src/stamp';
 import Cashbook from './src/screens/Cashbook';
 import Home, { Route } from './src/screens/Home';
 import Login from './src/screens/Login';
@@ -137,6 +138,7 @@ export default function App() {
   return (
     <SafeAreaProvider>
       <Main />
+      <StampHost />
     </SafeAreaProvider>
   );
 }
