@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { useRef, useState } from 'react';
+import { KeyboardAvoidingView, ScrollView, StyleSheet, Text, TextInput, TextInputInstance, View } from 'react-native';
 import { post, User } from '../api';
 import { Btn, C, ErrorBox } from '../ui';
 
@@ -8,6 +8,7 @@ export default function Login({ onLogin }: { onLogin: (u: User) => void }) {
   const [password, setPassword] = useState('');
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
+  const passRef = useRef<TextInputInstance>(null);
 
   const go = async () => {
     setErr('');
@@ -23,8 +24,9 @@ export default function Login({ onLogin }: { onLogin: (u: User) => void }) {
   };
 
   return (
-    <KeyboardAvoidingView style={{ flex: 1, backgroundColor: C.dark }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-      <ScrollView contentContainerStyle={st.wrap} keyboardShouldPersistTaps="handled">
+    // Android draws edge-to-edge (behind the keyboard), so 'padding' is needed there too, or the keyboard hides the password box
+    <KeyboardAvoidingView style={{ flex: 1, backgroundColor: C.dark }} behavior="padding">
+      <ScrollView contentContainerStyle={st.wrap} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag">
         <Text style={st.logo}>E</Text>
         <Text style={st.brand}>ELATIO</Text>
         <Text style={st.sub}>Operations</Text>
@@ -39,9 +41,12 @@ export default function Login({ onLogin }: { onLogin: (u: User) => void }) {
             placeholder="Same as BuyerJourney"
             placeholderTextColor="#9A948A"
             returnKeyType="next"
+            submitBehavior="submit"
+            onSubmitEditing={() => passRef.current?.focus()}
           />
           <Text style={st.label}>Password</Text>
           <TextInput
+            ref={passRef}
             value={password}
             onChangeText={setPassword}
             secureTextEntry
