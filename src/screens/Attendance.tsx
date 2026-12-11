@@ -3,6 +3,7 @@ import { Alert, Image, RefreshControl, ScrollView, StyleSheet, Text, View } from
 import { Attendance as Att, BASE, get, post } from '../api';
 import { getFix } from '../gps';
 import { pickMedia, uploadReady } from '../media';
+import { sharePhotoToWhatsApp } from '../share';
 import { stampCameraPhoto } from '../stamp';
 import { Btn, C, Card, ErrorBox, fmtDate, fmtTime, H, Loading, Muted, Pill } from '../ui';
 
@@ -16,6 +17,8 @@ export default function Attendance({ viewUser }: { viewUser?: string }) {
   const [busy, setBusy] = useState('');
   const [refreshing, setRefreshing] = useState(false);
   const [selfies, setSelfies] = useState<{ id: number; kind: string; time: string }[]>([]);
+  // the stamped selfie just taken, so it can be sent to the WhatsApp group again if the share sheet was closed
+  const [lastShot, setLastShot] = useState<{ uri: string; action: 'in' | 'out' } | null>(null);
   const readOnly = !!viewUser;
 
   const load = useCallback(async () => {
@@ -55,6 +58,9 @@ export default function Attendance({ viewUser }: { viewUser?: string }) {
           Alert.alert('Selfie not uploaded', `Your ${action === 'in' ? 'check in' : 'check out'} is saved, but the selfie could not be sent: ${e.message}`);
         }
         load();
+        // open WhatsApp sharing with the stamped selfie for the attendance group
+        setLastShot({ uri: stamped.uri, action });
+        await sharePhotoToWhatsApp(stamped.uri, action);
       } catch (e: any) {
         setErr(e.message);
       } finally {
@@ -100,6 +106,14 @@ export default function Attendance({ viewUser }: { viewUser?: string }) {
             ))}
           </View>
         )}
+        {!readOnly && lastShot && (
+          <Btn
+            label={`Send ${lastShot.action === 'in' ? 'check in' : 'check out'} photo to WhatsApp group`}
+            kind="ghost"
+            onPress={() => sharePhotoToWhatsApp(lastShot.uri, lastShot.action)}
+            style={{ marginBottom: 10 }}
+          />
+        )}
         {today?.status === 'Late' && <Pill text={`LATE BY ${today.late_by}`} tone="red" />}
         {!!today?.overtime && <Muted style={{ marginTop: 6 }}>Overtime: {today.overtime}</Muted>}
         {!readOnly && (
@@ -111,7 +125,7 @@ export default function Attendance({ viewUser }: { viewUser?: string }) {
             ) : (
               <Muted style={{ textAlign: 'center' }}>Attendance done for today ✓</Muted>
             )}
-            <Muted style={{ marginTop: 8, textAlign: 'center', fontSize: 12 }}>A selfie with your GPS location is taken at every check in and check out.</Muted>
+            <Muted style={{ marginTop: 8, textAlign: 'center', fontSize: 12 }}>A selfie with your GPS location is taken at every check in and check out. Then choose WhatsApp → attendance group → Send.</Muted>
           </View>
         )}
       </Card>
