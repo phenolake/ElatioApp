@@ -2,14 +2,14 @@
   "expo": {
     "name": "Elatio",
     "slug": "elatio",
-    "version": "1.2.0",
+    "version": "1.3.0",
     "orientation": "default",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "light",
     "backgroundColor": "#1C1C1E",
     "android": {
       "package": "in.elatio.operations",
-      "versionCode": 3,
+      "versionCode": 4,
       "adaptiveIcon": {
         "backgroundColor": "#1C1C1E",
         "foregroundImage": "./assets/android-icon-foreground.png",
@@ -53,8 +53,7 @@
           "photosPermission": "Elatio lets you pick site photos from your gallery.",
           "microphonePermission": "Elatio records sound with site videos."
         }
-      ],
-      "expo-sharing"
+      ]
     ],
     "extra": {}
   }
