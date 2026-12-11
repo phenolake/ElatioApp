@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Alert, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { get, Me, post, Task } from '../api';
+import { ButtonKey, get, Me, post, Task } from '../api';
 import { C, ErrorBox, fmtDate, fmtTime, Loading, Pill } from '../ui';
 
 export type Route = 'attendance' | 'photos' | 'tracker' | 'tasks' | 'team' | 'web' | 'payment';
@@ -16,7 +16,7 @@ export default function Home({ go, onLogout }: { go: (r: Route) => void; onLogou
     try {
       const m = await get<Me>('/api/m/me');
       setMe(m);
-      if (!m.user.is_head) return; // members only see Daily Attendance (2026-12-11)
+      if (!visibleButtons(m).includes('tasks')) return; // no Task Manager button: no need to load tasks
       get<{ tasks: Task[]; today: string }>('/api/m/tasks')
         .then((r) => {
           const mine = m.user.is_head ? r.tasks.filter((t) => t.assigned_to.toLowerCase().includes(m.user.username.toLowerCase())) : r.tasks;
@@ -65,6 +65,8 @@ export default function Home({ go, onLogout }: { go: (r: Route) => void; onLogou
   const photosDone = photoKeys.filter((k) => me.photos[k]).length;
   const first = (me.user.fullname || me.user.username).split(' ').filter((w) => !['MD', 'MOHD'].includes(w.toUpperCase()))[0] || me.user.username;
   const name = first.charAt(0).toUpperCase() + first.slice(1).toLowerCase();
+  const buttons = visibleButtons(me);
+  const show = (k: ButtonKey) => buttons.includes(k);
 
   return (
     <ScrollView style={{ flex: 1, backgroundColor: C.bg }} contentContainerStyle={{ padding: 16, paddingBottom: 40 }} refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} colors={[C.gold]} />}>
@@ -78,54 +80,64 @@ export default function Home({ go, onLogout }: { go: (r: Route) => void; onLogou
         </Pressable>
       </View>
       <ErrorBox text={err} onRetry={load} />
+      {!buttons.length && <Text style={st.status}>No buttons are switched on for you yet. Ask the admin to turn them on in BuyerJourney.</Text>}
 
-      <Tile
-        title="Daily Attendance"
-        icon="🕘"
-        onPress={() => go('attendance')}
-        status={a?.time_in ? (a.time_out ? `In ${fmtTime(a.time_in)} · Out ${fmtTime(a.time_out)}` : `Checked in at ${fmtTime(a.time_in)}`) : 'Not checked in yet'}
-        pill={a?.time_in ? (a.status === 'Late' ? { t: `LATE ${a.late_by}`, tone: 'red' } : { t: a.time_out ? 'DONE' : 'PRESENT', tone: 'green' }) : { t: 'PENDING', tone: 'amber' }}
-      />
-      {/* Members see only Daily Attendance; heads and admin see every tile (2026-12-11) */}
-      {me.user.is_head && (
-        <>
-          <Tile
-            title="Daily Photo"
-            icon="📷"
-            onPress={() => go('photos')}
-            status={`${photosDone} of 6 sent today`}
-            pill={photosDone === 6 ? { t: 'ALL SENT', tone: 'green' } : { t: `${6 - photosDone} LEFT`, tone: photosDone ? 'amber' : 'grey' }}
-          />
-          <Tile
-            title="Day Tracker"
-            icon="📍"
-            onPress={() => go('tracker')}
-            status={me.open_site ? `At ${me.open_site.place} since ${fmtTime(me.open_site.entry)}` : me.tracker_count ? 'Not at a site right now' : 'No site visits yet today'}
-            pill={me.open_site ? { t: 'AT SITE', tone: 'blue' } : { t: 'TRAVEL / OFFICE', tone: 'grey' }}
-          />
-          <Tile
-            title="Task Manager"
-            icon="✅"
-            onPress={() => go('tasks')}
-            status={tasks ? `${tasks.pending} pending · ${tasks.today} due today` : 'Loading…'}
-            pill={tasks && tasks.overdue ? { t: `${tasks.overdue} OVERDUE`, tone: 'red' } : { t: 'ON TRACK', tone: 'green' }}
-          />
-
-          {/operation|execution/i.test(me.user.team || '') && (
-            <Tile title="Supervisor Payment" icon="💰" onPress={() => go('payment')} status="Update your daily expenses" />
-          )}
-        </>
+      {show('attendance') && (
+        <Tile
+          title="Daily Attendance"
+          icon="🕘"
+          onPress={() => go('attendance')}
+          status={a?.time_in ? (a.time_out ? `In ${fmtTime(a.time_in)} · Out ${fmtTime(a.time_out)}` : `Checked in at ${fmtTime(a.time_in)}`) : 'Not checked in yet'}
+          pill={a?.time_in ? (a.status === 'Late' ? { t: `LATE ${a.late_by}`, tone: 'red' } : { t: a.time_out ? 'DONE' : 'PRESENT', tone: 'green' }) : { t: 'PENDING', tone: 'amber' }}
+        />
       )}
+      {show('photos') && (
+        <Tile
+          title="Daily Photo"
+          icon="📷"
+          onPress={() => go('photos')}
+          status={`${photosDone} of 6 sent today`}
+          pill={photosDone === 6 ? { t: 'ALL SENT', tone: 'green' } : { t: `${6 - photosDone} LEFT`, tone: photosDone ? 'amber' : 'grey' }}
+        />
+      )}
+      {show('tracker') && (
+        <Tile
+          title="Day Tracker"
+          icon="📍"
+          onPress={() => go('tracker')}
+          status={me.open_site ? `At ${me.open_site.place} since ${fmtTime(me.open_site.entry)}` : me.tracker_count ? 'Not at a site right now' : 'No site visits yet today'}
+          pill={me.open_site ? { t: 'AT SITE', tone: 'blue' } : { t: 'TRAVEL / OFFICE', tone: 'grey' }}
+        />
+      )}
+      {show('tasks') && (
+        <Tile
+          title="Task Manager"
+          icon="✅"
+          onPress={() => go('tasks')}
+          status={tasks ? `${tasks.pending} pending · ${tasks.today} due today` : 'Loading…'}
+          pill={tasks && tasks.overdue ? { t: `${tasks.overdue} OVERDUE`, tone: 'red' } : { t: 'ON TRACK', tone: 'green' }}
+        />
+      )}
+      {show('payment') && <Tile title="Supervisor Payment" icon="💰" onPress={() => go('payment')} status="Update your daily expenses" />}
 
-      {me.user.is_head && (
+      {(show('team') || show('web')) && (
         <>
           <Text style={st.section}>FOR HEAD</Text>
-          <Tile title="Team Today" icon="👥" onPress={() => go('team')} status="Attendance, photos and sites of every member" />
-          <Tile title="Full BuyerJourney" icon="🖥" onPress={() => go('web')} status="Open the complete website" />
+          {show('team') && <Tile title="Team Today" icon="👥" onPress={() => go('team')} status="Attendance, photos and sites of every member" />}
+          {show('web') && <Tile title="Full BuyerJourney" icon="🖥" onPress={() => go('web')} status="Open the complete website" />}
         </>
       )}
     </ScrollView>
   );
+}
+
+/** Buttons admin allows for this person (BuyerJourney → Users → Elatio App Buttons).
+ *  An older server sends no list: then members get Daily Attendance only and heads get everything. */
+function visibleButtons(m: Me): ButtonKey[] {
+  if (Array.isArray(m.buttons)) return m.buttons;
+  if (!m.user.is_head) return ['attendance'];
+  const all: ButtonKey[] = ['attendance', 'photos', 'tracker', 'tasks', 'team', 'web'];
+  return /operation|execution/i.test(m.user.team || '') ? [...all, 'payment'] : all;
 }
 
 function Tile({ title, icon, status, pill, onPress }: { title: string; icon: string; status: string; pill?: { t: string; tone: any }; onPress: () => void }) {

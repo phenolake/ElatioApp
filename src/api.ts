@@ -112,7 +112,10 @@ export type Me = {
   photos: PhotoFlags;
   open_site: TrackRow | null;
   tracker_count: number;
+  /** Home-screen buttons admin allows for this person (set in BuyerJourney → Users). Missing on older servers. */
+  buttons?: ButtonKey[];
 };
+export type ButtonKey = 'attendance' | 'photos' | 'tracker' | 'tasks' | 'payment' | 'team' | 'web';
 export type Task = {
   id: string;
   name: string;
