@@ -115,7 +115,7 @@ export type Me = {
   /** Home-screen buttons admin allows for this person (set in BuyerJourney → Users). Missing on older servers. */
   buttons?: ButtonKey[];
 };
-export type ButtonKey = 'attendance' | 'photos' | 'tracker' | 'tasks' | 'payment' | 'team' | 'web';
+export type ButtonKey = 'attendance' | 'photos' | 'tracker' | 'tasks' | 'payment' | 'team' | 'team_tasks' | 'web';
 export type Task = {
   id: string;
   name: string;

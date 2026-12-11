@@ -30,7 +30,8 @@ function isLate(t: Task) {
 
 type Tab = 'Pending' | 'Today' | 'Done' | 'Ext';
 
-export default function Tasks() {
+/** Task Manager: the person's own tasks. Team Tasks (team, heads only): every member's tasks with the member filter. */
+export default function Tasks({ team = false }: { team?: boolean }) {
   const [tasks, setTasks] = useState<Task[] | null>(null);
   const [user, setUser] = useState<User | null>(null);
   const [today, setToday] = useState('');
@@ -49,19 +50,20 @@ export default function Tasks() {
   const load = useCallback(async () => {
     setErr('');
     try {
-      const r = await get<{ tasks: Task[]; user: User; today: string }>('/api/m/tasks');
+      const r = await get<{ tasks: Task[]; user: User; today: string }>('/api/m/tasks' + (team ? '?scope=team' : ''));
       setTasks(r.tasks);
       setUser(r.user);
       setToday(r.today);
     } catch (e: any) {
       setErr(e.message);
     }
-  }, []);
+  }, [team]);
 
   useEffect(() => {
     load();
   }, [load]);
 
+  const headView = team && !!user?.is_head;
   const members = useMemo(() => Array.from(new Set((tasks || []).map((t) => t.assigned_to).filter(Boolean))).sort(), [tasks]);
 
   const list = useMemo(() => {
@@ -183,7 +185,7 @@ export default function Tasks() {
             </Pressable>
           ))}
         </View>
-        {user?.is_head && (
+        {headView && (
           <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginTop: 8 }}>
             {['', ...members].map((m) => (
               <Pressable key={m || 'all'} onPress={() => setMember(m)} style={[st.chip, member === m && st.chipOn]}>
@@ -218,7 +220,7 @@ export default function Tasks() {
               </View>
               <Text style={st.name}>{t.name}</Text>
               {!!t.client && <Muted>🏢 {t.client}</Muted>}
-              {user?.is_head && <Muted>👤 {t.assigned_to}</Muted>}
+              {headView && <Muted>👤 {t.assigned_to}</Muted>}
               {done ? (
                 <>
                   <Text style={[st.doneLine, late && st.lateLine]}>
@@ -277,7 +279,7 @@ export default function Tasks() {
               {!done && (
                 <View style={st.actions}>
                   <Btn label="Mark done" kind="green" busy={busyId === t.id} onPress={() => markDone(t)} style={{ flex: 1 }} />
-                  {user?.is_head && ext === 'requested' ? (
+                  {headView && ext === 'requested' ? (
                     <Btn label="Review" kind="gold" onPress={() => setReviewTask(t)} style={{ flex: 1 }} />
                   ) : ext !== 'requested' ? (
                     <Btn label="Need more time" kind="ghost" onPress={() => setExtTask(t)} style={{ flex: 1 }} />

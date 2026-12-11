@@ -28,6 +28,7 @@ const TITLES: Record<string, string> = {
   tracker: 'Day Tracker',
   tasks: 'Task Manager',
   team: 'Team Today',
+  team_tasks: 'Team Tasks',
   web: 'BuyerJourney',
   payment: 'Supervisor Payment',
 };
@@ -108,6 +109,7 @@ function Main() {
   else if (here.route === 'photos') body = <Photos viewUser={here.user} />;
   else if (here.route === 'tracker') body = <Tracker viewUser={here.user} />;
   else if (here.route === 'tasks') body = <Tasks />;
+  else if (here.route === 'team_tasks') body = <Tasks team />;
   else if (here.route === 'team') body = <Team open={(route, u) => push({ route, user: u })} />;
   else if (here.route === 'web') body = <Web onExit={back} />;
   else if (here.route === 'payment') body = <Cashbook />;

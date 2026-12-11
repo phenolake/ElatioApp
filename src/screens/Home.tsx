@@ -3,7 +3,7 @@ import { Alert, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } 
 import { ButtonKey, get, Me, post, Task } from '../api';
 import { C, ErrorBox, fmtDate, fmtTime, Loading, Pill } from '../ui';
 
-export type Route = 'attendance' | 'photos' | 'tracker' | 'tasks' | 'team' | 'web' | 'payment';
+export type Route = 'attendance' | 'photos' | 'tracker' | 'tasks' | 'team' | 'team_tasks' | 'web' | 'payment';
 
 export default function Home({ go, onLogout }: { go: (r: Route) => void; onLogout: () => void }) {
   const [me, setMe] = useState<Me | null>(null);
@@ -19,7 +19,7 @@ export default function Home({ go, onLogout }: { go: (r: Route) => void; onLogou
       if (!visibleButtons(m).includes('tasks')) return; // no Task Manager button: no need to load tasks
       get<{ tasks: Task[]; today: string }>('/api/m/tasks')
         .then((r) => {
-          const mine = m.user.is_head ? r.tasks.filter((t) => t.assigned_to.toLowerCase().includes(m.user.username.toLowerCase())) : r.tasks;
+          const mine = r.tasks; // the server sends only this person's own tasks
           const open = mine.filter((t) => t.status.toLowerCase() !== 'done');
           setTasks({
             pending: open.length,
@@ -120,10 +120,11 @@ export default function Home({ go, onLogout }: { go: (r: Route) => void; onLogou
       )}
       {show('payment') && <Tile title="Supervisor Payment" icon="💰" onPress={() => go('payment')} status="Update your daily expenses" />}
 
-      {(show('team') || show('web')) && (
+      {(show('team') || show('team_tasks') || show('web')) && (
         <>
           <Text style={st.section}>FOR HEAD</Text>
           {show('team') && <Tile title="Team Today" icon="👥" onPress={() => go('team')} status="Attendance, photos and sites of every member" />}
+          {show('team_tasks') && <Tile title="Team Tasks" icon="📋" onPress={() => go('team_tasks')} status="Tasks of every member" />}
           {show('web') && <Tile title="Full BuyerJourney" icon="🖥" onPress={() => go('web')} status="Open the complete website" />}
         </>
       )}
@@ -136,7 +137,7 @@ export default function Home({ go, onLogout }: { go: (r: Route) => void; onLogou
 function visibleButtons(m: Me): ButtonKey[] {
   if (Array.isArray(m.buttons)) return m.buttons;
   if (!m.user.is_head) return ['attendance'];
-  const all: ButtonKey[] = ['attendance', 'photos', 'tracker', 'tasks', 'team', 'web'];
+  const all: ButtonKey[] = ['attendance', 'photos', 'tracker', 'tasks', 'team', 'team_tasks', 'web'];
   return /operation|execution/i.test(m.user.team || '') ? [...all, 'payment'] : all;
 }
 
