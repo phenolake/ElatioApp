@@ -16,6 +16,7 @@ export default function Home({ go, onLogout }: { go: (r: Route) => void; onLogou
     try {
       const m = await get<Me>('/api/m/me');
       setMe(m);
+      if (!m.user.is_head) return; // members only see Daily Attendance (2026-12-11)
       get<{ tasks: Task[]; today: string }>('/api/m/tasks')
         .then((r) => {
           const mine = m.user.is_head ? r.tasks.filter((t) => t.assigned_to.toLowerCase().includes(m.user.username.toLowerCase())) : r.tasks;
@@ -85,30 +86,35 @@ export default function Home({ go, onLogout }: { go: (r: Route) => void; onLogou
         status={a?.time_in ? (a.time_out ? `In ${fmtTime(a.time_in)} · Out ${fmtTime(a.time_out)}` : `Checked in at ${fmtTime(a.time_in)}`) : 'Not checked in yet'}
         pill={a?.time_in ? (a.status === 'Late' ? { t: `LATE ${a.late_by}`, tone: 'red' } : { t: a.time_out ? 'DONE' : 'PRESENT', tone: 'green' }) : { t: 'PENDING', tone: 'amber' }}
       />
-      <Tile
-        title="Daily Photo"
-        icon="📷"
-        onPress={() => go('photos')}
-        status={`${photosDone} of 6 sent today`}
-        pill={photosDone === 6 ? { t: 'ALL SENT', tone: 'green' } : { t: `${6 - photosDone} LEFT`, tone: photosDone ? 'amber' : 'grey' }}
-      />
-      <Tile
-        title="Day Tracker"
-        icon="📍"
-        onPress={() => go('tracker')}
-        status={me.open_site ? `At ${me.open_site.place} since ${fmtTime(me.open_site.entry)}` : me.tracker_count ? 'Not at a site right now' : 'No site visits yet today'}
-        pill={me.open_site ? { t: 'AT SITE', tone: 'blue' } : { t: 'TRAVEL / OFFICE', tone: 'grey' }}
-      />
-      <Tile
-        title="Task Manager"
-        icon="✅"
-        onPress={() => go('tasks')}
-        status={tasks ? `${tasks.pending} pending · ${tasks.today} due today` : 'Loading…'}
-        pill={tasks && tasks.overdue ? { t: `${tasks.overdue} OVERDUE`, tone: 'red' } : { t: 'ON TRACK', tone: 'green' }}
-      />
+      {/* Members see only Daily Attendance; heads and admin see every tile (2026-12-11) */}
+      {me.user.is_head && (
+        <>
+          <Tile
+            title="Daily Photo"
+            icon="📷"
+            onPress={() => go('photos')}
+            status={`${photosDone} of 6 sent today`}
+            pill={photosDone === 6 ? { t: 'ALL SENT', tone: 'green' } : { t: `${6 - photosDone} LEFT`, tone: photosDone ? 'amber' : 'grey' }}
+          />
+          <Tile
+            title="Day Tracker"
+            icon="📍"
+            onPress={() => go('tracker')}
+            status={me.open_site ? `At ${me.open_site.place} since ${fmtTime(me.open_site.entry)}` : me.tracker_count ? 'Not at a site right now' : 'No site visits yet today'}
+            pill={me.open_site ? { t: 'AT SITE', tone: 'blue' } : { t: 'TRAVEL / OFFICE', tone: 'grey' }}
+          />
+          <Tile
+            title="Task Manager"
+            icon="✅"
+            onPress={() => go('tasks')}
+            status={tasks ? `${tasks.pending} pending · ${tasks.today} due today` : 'Loading…'}
+            pill={tasks && tasks.overdue ? { t: `${tasks.overdue} OVERDUE`, tone: 'red' } : { t: 'ON TRACK', tone: 'green' }}
+          />
 
-      {/operation|execution/i.test(me.user.team || '') && (
-        <Tile title="Supervisor Payment" icon="💰" onPress={() => go('payment')} status="Update your daily expenses" />
+          {/operation|execution/i.test(me.user.team || '') && (
+            <Tile title="Supervisor Payment" icon="💰" onPress={() => go('payment')} status="Update your daily expenses" />
+          )}
+        </>
       )}
 
       {me.user.is_head && (
