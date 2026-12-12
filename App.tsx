@@ -3,7 +3,7 @@
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { BackHandler, Pressable, StyleSheet, Text, ToastAndroid, View } from 'react-native';
+import { BackHandler, Image, Pressable, StyleSheet, Text, ToastAndroid, View } from 'react-native';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { get, LoginRequired, Me, setLoginRequiredHandler, User } from './src/api';
 import Attendance from './src/screens/Attendance';
@@ -97,7 +97,7 @@ function Main() {
   else if (startErr && !user)
     body = (
       <View style={st.center}>
-        <Text style={st.logo}>E</Text>
+        <Image source={require('./assets/logo.png')} style={st.logo} accessibilityLabel="Elatio logo" />
         <Text style={st.errTitle}>Can't reach BuyerJourney</Text>
         <Text style={st.errMsg}>{startErr}</Text>
         <Btn label="Try again" kind="gold" onPress={check} />
@@ -152,7 +152,7 @@ const st = StyleSheet.create({
   backText: { color: '#F0ECE4', fontSize: 34, marginTop: -4 },
   title: { color: '#F0ECE4', fontSize: 18, fontWeight: '700', flex: 1 },
   center: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 28, gap: 10 },
-  logo: { fontSize: 64, color: C.gold, fontFamily: 'serif', fontWeight: '700' },
+  logo: { width: 90, height: 90, marginBottom: 12 },
   errTitle: { fontSize: 20, fontWeight: '700', color: C.ink },
   errMsg: { fontSize: 15, color: C.ink2, textAlign: 'center', marginBottom: 8 },
 });

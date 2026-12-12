@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react';
-import { KeyboardAvoidingView, ScrollView, StyleSheet, Text, TextInput, TextInputInstance, View } from 'react-native';
+import { Image, KeyboardAvoidingView, ScrollView, StyleSheet, Text, TextInput, TextInputInstance, View } from 'react-native';
 import { post, User } from '../api';
 import { Btn, C, ErrorBox } from '../ui';
 
@@ -27,7 +27,7 @@ export default function Login({ onLogin }: { onLogin: (u: User) => void }) {
     // Android draws edge-to-edge (behind the keyboard), so 'padding' is needed there too, or the keyboard hides the password box
     <KeyboardAvoidingView style={{ flex: 1, backgroundColor: C.dark }} behavior="padding">
       <ScrollView contentContainerStyle={st.wrap} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag">
-        <Text style={st.logo}>E</Text>
+        <Image source={require('../../assets/logo.png')} style={st.logo} accessibilityLabel="Elatio logo" />
         <Text style={st.brand}>ELATIO</Text>
         <Text style={st.sub}>Operations</Text>
         <View style={st.box}>
@@ -66,7 +66,7 @@ export default function Login({ onLogin }: { onLogin: (u: User) => void }) {
 
 const st = StyleSheet.create({
   wrap: { flexGrow: 1, justifyContent: 'center', padding: 24 },
-  logo: { fontSize: 76, color: C.gold, fontFamily: 'serif', fontWeight: '700', textAlign: 'center' },
+  logo: { width: 110, height: 110, alignSelf: 'center', marginBottom: 14 },
   brand: { fontSize: 22, color: '#F0ECE4', letterSpacing: 6, textAlign: 'center', fontFamily: 'serif', fontWeight: '700' },
   sub: { fontSize: 14, color: '#A8A39A', textAlign: 'center', marginTop: 4, marginBottom: 28 },
   box: { backgroundColor: '#FFFFFF', borderRadius: 20, padding: 20 },
