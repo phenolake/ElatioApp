@@ -138,5 +138,10 @@ export type Task = {
   photo_required?: boolean;
   video_required?: boolean;
   files?: TaskFile[];
+  /** 'Pass' / 'Fail' when known. Fail: the head didn't answer an extension request within 24 hours. */
+  result?: string;
+  /** Head's 24-hour task: the member's task it is about, and the open request to answer. */
+  request_for?: string;
+  request?: { id: string; name: string; by: string; reason: string; deadline: string };
 };
 export type TaskFile = { id: number; kind: 'photo' | 'video' | string; date: string; time: string; is_video: boolean; by: string };

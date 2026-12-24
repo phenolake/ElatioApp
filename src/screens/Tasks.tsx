@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Alert, FlatList, Image, Linking, Modal, Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { BASE, get, post, Task, User } from '../api';
+import { dmy, pickDate } from '../dates';
 import { chooseSource, pickMedia, prepareMedia, uploadReady } from '../media';
 import NewTask, { TaskForm } from './NewTask';
 import { Btn, C, ErrorBox, fmtDate, fmtTime, H, Loading, Muted, Pill } from '../ui';
@@ -32,6 +33,9 @@ function isLate(t: Task) {
   return mins(dt) > mins(t.time);
 }
 
+type Review = { id: string; name: string; by: string; reason: string; deadline: string };
+const isFail = (t: Task) => (t.result || '').toLowerCase() === 'fail';
+
 type Tab = 'Pending' | 'Today' | 'Done' | 'Ext';
 
 /** Task Manager: the person's own tasks. Team Tasks (team, heads only): every member's tasks with the member filter. */
@@ -47,7 +51,7 @@ export default function Tasks({ team = false }: { team?: boolean }) {
   const [refreshing, setRefreshing] = useState(false);
   const [extTask, setExtTask] = useState<Task | null>(null);
   const [reason, setReason] = useState('');
-  const [reviewTask, setReviewTask] = useState<Task | null>(null);
+  const [reviewTask, setReviewTask] = useState<Review | null>(null);
   const [newDeadline, setNewDeadline] = useState('');
   const [open, setOpen] = useState('');
   const [form, setForm] = useState<TaskForm | null>(null);
@@ -122,7 +126,20 @@ export default function Tasks({ team = false }: { team?: boolean }) {
     }
   };
 
+  const openReview = (r: Review) => {
+    setNewDeadline('');
+    setReviewTask(r);
+  };
+
   const markDone = (t: Task) => {
+    const r = t.request;
+    if (r) {
+      Alert.alert('Clear the request first', `Answer the extension request on ${r.id} first. This task then closes by itself.`, [
+        { text: 'Later', style: 'cancel' },
+        { text: 'Answer now', onPress: () => openReview(r) },
+      ]);
+      return;
+    }
     const missing = missingProof(t);
     if (missing.length) {
       Alert.alert('Proof needed', `Attach a ${missing.join(' and a ')} for this task first. Then mark it done.`);
@@ -153,7 +170,8 @@ export default function Tasks({ team = false }: { team?: boolean }) {
     setBusyId(extTask.id);
     setErr('');
     try {
-      await post('/api/m/tasks/extension', { id: extTask.id, reason });
+      const r = await post<{ message?: string }>('/api/m/tasks/extension', { id: extTask.id, reason });
+      if (r.message) Alert.alert('Request sent', r.message);
       setExtTask(null);
       setReason('');
       await load();
@@ -167,7 +185,7 @@ export default function Tasks({ team = false }: { team?: boolean }) {
   const review = async (action: 'Extend' | 'Return Back' | 'Done Late') => {
     if (!reviewTask) return;
     if (action === 'Extend' && !/^\d{4}-\d{2}-\d{2}$/.test(newDeadline)) {
-      Alert.alert('New deadline', 'Enter the new date as YYYY-MM-DD, for example 2026-12-15.');
+      Alert.alert('New deadline', 'Choose the new deadline date.');
       return;
     }
     setBusyId(reviewTask.id);
@@ -236,7 +254,7 @@ export default function Tasks({ team = false }: { team?: boolean }) {
                 <Text style={st.id}>{t.id}</Text>
                 <View style={{ flexDirection: 'row', gap: 6 }}>
                   {pr !== 'regular' && <Pill text={t.priority.toUpperCase()} tone={pr.includes('critical') ? 'red' : pr.includes('high') ? 'amber' : 'grey'} />}
-                  <Pill text={late ? 'DONE LATE' : done ? 'DONE' : overdue ? 'OVERDUE' : t.deadline === today ? 'TODAY' : t.status.toUpperCase()} tone={late ? 'red' : done ? 'green' : overdue ? 'red' : t.deadline === today ? 'amber' : 'grey'} />
+                  <Pill text={isFail(t) ? 'FAILED' : late ? 'DONE LATE' : done ? 'DONE' : overdue ? 'OVERDUE' : t.deadline === today ? 'TODAY' : t.status.toUpperCase()} tone={isFail(t) || late ? 'red' : done ? 'green' : overdue ? 'red' : t.deadline === today ? 'amber' : 'grey'} />
                 </View>
               </View>
               <Text style={st.name}>{t.name}</Text>
@@ -252,6 +270,12 @@ export default function Tasks({ team = false }: { team?: boolean }) {
               ) : (
                 <Muted>{`Deadline ${fmtDate(t.deadline)}${t.time ? ' · ' + t.time : ''}`}</Muted>
               )}
+              {!!t.request && (
+                <Text style={st.ext}>
+                  ⏳ {t.request.by} asks: {t.request.reason}
+                </Text>
+              )}
+              {!done && isFail(t) && <Text style={st.lateLine}>Not answered within 24 hours</Text>}
               {ext === 'requested' && <Text style={st.ext}>⏳ More time asked by {t.ext_by}: {t.ext_reason}</Text>}
               {ext === 'extended' && <Text style={[st.ext, { color: C.green }]}>Deadline extended</Text>}
               {ext === 'rejected' && <Text style={[st.ext, { color: C.red }]}>Extension returned</Text>}
@@ -291,7 +315,7 @@ export default function Tasks({ team = false }: { team?: boolean }) {
                   <Muted>Task date: {fmtDate(t.task_date)}</Muted>
                 </View>
               )}
-              {!done && (
+              {!done && !t.request_for && (
                 <View style={st.actions}>
                   <Btn label="📷 Attach photo" kind="ghost" busy={busyId === `${t.id}:photo`} disabled={!!busyId} onPress={() => attach(t, 'photo')} style={{ flex: 1 }} />
                   <Btn label="🎥 Attach video" kind="ghost" busy={busyId === `${t.id}:video`} disabled={!!busyId} onPress={() => attach(t, 'video')} style={{ flex: 1 }} />
@@ -300,9 +324,11 @@ export default function Tasks({ team = false }: { team?: boolean }) {
               {!done && (
                 <View style={st.actions}>
                   <Btn label="Mark done" kind="green" busy={busyId === t.id} onPress={() => markDone(t)} style={{ flex: 1 }} />
-                  {headView && ext === 'requested' ? (
-                    <Btn label="Review" kind="gold" onPress={() => setReviewTask(t)} style={{ flex: 1 }} />
-                  ) : ext !== 'requested' ? (
+                  {t.request ? (
+                    <Btn label="Answer request" kind="gold" onPress={() => openReview(t.request!)} style={{ flex: 1 }} />
+                  ) : headView && ext === 'requested' ? (
+                    <Btn label="Review" kind="gold" onPress={() => openReview({ id: t.id, name: t.name, by: t.ext_by, reason: t.ext_reason, deadline: t.deadline })} style={{ flex: 1 }} />
+                  ) : ext !== 'requested' && !t.request_for ? (
                     <Btn label="Need more time" kind="ghost" onPress={() => setExtTask(t)} style={{ flex: 1 }} />
                   ) : null}
                 </View>
@@ -344,9 +370,11 @@ export default function Tasks({ team = false }: { team?: boolean }) {
           <View style={st.sheet}>
             <H>Review more-time request</H>
             <Muted>{reviewTask?.name}</Muted>
-            <Muted>Asked by {reviewTask?.ext_by} · deadline {fmtDate(reviewTask?.deadline || '')}</Muted>
-            <Text style={[st.ext, { marginTop: 8 }]}>{reviewTask?.ext_reason}</Text>
-            <TextInput value={newDeadline} onChangeText={setNewDeadline} placeholder="New deadline (YYYY-MM-DD)" placeholderTextColor="#9A948A" style={[st.search, { marginTop: 12 }]} keyboardType="numbers-and-punctuation" />
+            <Muted>Asked by {reviewTask?.by} · deadline {fmtDate(reviewTask?.deadline || '')}</Muted>
+            <Text style={[st.ext, { marginTop: 8 }]}>{reviewTask?.reason}</Text>
+            <Pressable onPress={() => pickDate(newDeadline || today, setNewDeadline)} style={[st.search, { marginTop: 12 }]}>
+              <Text style={{ fontSize: 15, color: newDeadline ? C.ink : '#9A948A' }}>📅 {newDeadline ? dmy(newDeadline) : 'Choose new deadline'}</Text>
+            </Pressable>
             <Btn label="Extend deadline" kind="green" busy={busyId === reviewTask?.id} onPress={() => review('Extend')} />
             <View style={st.actions}>
               <Btn label="Return back" kind="red" onPress={() => review('Return Back')} style={{ flex: 1 }} />

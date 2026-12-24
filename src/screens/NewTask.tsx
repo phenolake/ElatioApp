@@ -4,24 +4,13 @@ import { DateTimePickerAndroid } from '@react-native-community/datetimepicker';
 import { useRef, useState } from 'react';
 import { FlatList, KeyboardAvoidingView, Modal, Pressable, ScrollView, type ScrollViewInstance, StyleSheet, Text, TextInput, ToastAndroid, View } from 'react-native';
 import { post } from '../api';
+import { dmy, p2, pickDate } from '../dates';
 import { Btn, C, ErrorBox, fmtTime, H } from '../ui';
 import { SearchPicker } from './Cashbook';
 
 type Option = { id: string; name: string };
 type Lists = { status: string[]; type: string[]; related_to: string[]; frequency: string[]; priority: string[] };
 export type TaskForm = { can_create: boolean; me: string; user_name: string; members: Option[]; clients: Option[]; today: string; options?: Lists };
-
-const p2 = (n: number) => String(n).padStart(2, '0');
-const dmy = (d: string) => d.split('-').reverse().join('-');
-
-function pickDate(value: string, onPick: (d: string) => void) {
-  const [y, m, d] = value.split('-').map(Number);
-  DateTimePickerAndroid.open({
-    mode: 'date',
-    value: new Date(y, m - 1, d, 12),
-    onValueChange: (_e, date) => onPick(`${date.getFullYear()}-${p2(date.getMonth() + 1)}-${p2(date.getDate())}`),
-  });
-}
 
 function pickTime(value: string, onPick: (t: string) => void) {
   const [h, m] = value.split(':').map(Number);
