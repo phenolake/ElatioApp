@@ -185,7 +185,15 @@ export default function Tasks({ team = false }: { team?: boolean }) {
   return (
     <View style={{ flex: 1, backgroundColor: C.bg }}>
       <View style={st.head}>
-        <TextInput value={search} onChangeText={setSearch} placeholder="Search task, client or ID" placeholderTextColor="#9A948A" style={st.search} />
+        <View style={st.searchRow}>
+          <TextInput value={search} onChangeText={setSearch} placeholder="Search task, client or ID" placeholderTextColor="#9A948A" style={[st.search, { flex: 1, marginBottom: 0 }]} />
+          {form && (
+            <Pressable onPress={() => setCreating(true)} hitSlop={6} accessibilityRole="button" accessibilityLabel="New task" style={({ pressed }) => [st.addBtn, pressed && { opacity: 0.7 }]}>
+              <View style={st.plusH} />
+              <View style={st.plusV} />
+            </Pressable>
+          )}
+        </View>
         <View style={st.tabs}>
           {(['Pending', 'Today', 'Done', 'Ext'] as Tab[]).map((k) => (
             <Pressable key={k} onPress={() => setTab(k)} style={[st.tab, tab === k && st.tabOn]}>
@@ -209,7 +217,7 @@ export default function Tasks({ team = false }: { team?: boolean }) {
       <FlatList
         data={list}
         keyExtractor={(t) => t.id}
-        contentContainerStyle={{ padding: 16, paddingTop: 8, paddingBottom: form ? 110 : 40 }}
+        contentContainerStyle={{ padding: 16, paddingTop: 8, paddingBottom: 40 }}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={async () => { setRefreshing(true); await load(); setRefreshing(false); }} colors={[C.gold]} />}
         ListEmptyComponent={<Muted style={{ textAlign: 'center', marginTop: 40 }}>No tasks here.</Muted>}
         renderItem={({ item: t }) => {
@@ -301,11 +309,6 @@ export default function Tasks({ team = false }: { team?: boolean }) {
         }}
       />
 
-      {form && (
-        <View style={st.fabWrap}>
-          <Btn label="+ New task" kind="gold" big onPress={() => setCreating(true)} />
-        </View>
-      )}
       {creating && form?.options && (
         <NewTask
           form={{ ...form, options: form.options }}
@@ -381,7 +384,10 @@ const st = StyleSheet.create({
   lateLine: { fontSize: 14, color: C.red, fontWeight: '700' },
   call: { fontSize: 15, fontWeight: '800', color: C.blue, paddingVertical: 4 },
   actions: { flexDirection: 'row', gap: 8, marginTop: 10 },
-  fabWrap: { position: 'absolute', left: 16, right: 16, bottom: 20 },
+  searchRow: { flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 10 },
+  addBtn: { width: 44, height: 44, borderRadius: 12, backgroundColor: C.gold, alignItems: 'center', justifyContent: 'center' },
+  plusH: { position: 'absolute', width: 18, height: 2.5, borderRadius: 2, backgroundColor: '#fff' },
+  plusV: { position: 'absolute', width: 2.5, height: 18, borderRadius: 2, backgroundColor: '#fff' },
   overlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.45)', justifyContent: 'flex-end' },
   sheet: { backgroundColor: '#fff', borderTopLeftRadius: 22, borderTopRightRadius: 22, padding: 20, paddingBottom: 32, gap: 4 },
 });
