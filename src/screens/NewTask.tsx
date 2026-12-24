@@ -1,151 +1,230 @@
-// "New task" form, opened from the Task Manager.
-// The server decides who may create tasks and who they can be given to (GET /api/m/tasks/form).
-import { useState } from 'react';
-import { KeyboardAvoidingView, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+// "New Tasks For MDO Team" — the same fields, order and choices as the form on the BuyerJourney website.
+// The server decides who may create tasks and sends every list (GET /api/m/tasks/form).
+import { DateTimePickerAndroid } from '@react-native-community/datetimepicker';
+import { useRef, useState } from 'react';
+import { FlatList, KeyboardAvoidingView, Modal, Pressable, ScrollView, type ScrollViewInstance, StyleSheet, Text, TextInput, ToastAndroid, View } from 'react-native';
 import { post } from '../api';
-import { Btn, C, ErrorBox, fmtDate, H } from '../ui';
+import { Btn, C, ErrorBox, fmtTime, H } from '../ui';
 import { SearchPicker } from './Cashbook';
 
 type Option = { id: string; name: string };
-export type TaskForm = { can_create: boolean; me: string; members: Option[]; clients: Option[]; today: string };
+type Lists = { status: string[]; type: string[]; related_to: string[]; frequency: string[]; priority: string[] };
+export type TaskForm = { can_create: boolean; me: string; user_name: string; members: Option[]; clients: Option[]; today: string; options?: Lists };
 
-const PRIORITIES = ['Regular', 'High', 'Critical'];
-const TIMES = ['11:00', '13:00', '16:00', '19:00'];
+const p2 = (n: number) => String(n).padStart(2, '0');
+const dmy = (d: string) => d.split('-').reverse().join('-');
 
-/** Adds days to a YYYY-MM-DD date without time-zone shifts. */
-function addDays(d: string, n: number) {
-  const [y, m, day] = d.split('-').map(Number);
-  return new Date(Date.UTC(y, m - 1, day + n)).toISOString().slice(0, 10);
+function pickDate(value: string, onPick: (d: string) => void) {
+  const [y, m, d] = value.split('-').map(Number);
+  DateTimePickerAndroid.open({
+    mode: 'date',
+    value: new Date(y, m - 1, d, 12),
+    onValueChange: (_e, date) => onPick(`${date.getFullYear()}-${p2(date.getMonth() + 1)}-${p2(date.getDate())}`),
+  });
 }
 
-function validDate(d: string) {
-  return /^\d{4}-\d{2}-\d{2}$/.test(d) && !isNaN(Date.parse(d)) && addDays(d, 0) === d;
+function pickTime(value: string, onPick: (t: string) => void) {
+  const [h, m] = value.split(':').map(Number);
+  DateTimePickerAndroid.open({
+    mode: 'time',
+    value: new Date(2026, 0, 1, h, m),
+    onValueChange: (_e, date) => onPick(`${p2(date.getHours())}:${p2(date.getMinutes())}`),
+  });
 }
 
-export default function NewTask({ form, onClose, onSaved }: { form: TaskForm; onClose: () => void; onSaved: () => void }) {
+type Picking = keyof Lists | 'member' | 'client' | null;
+
+export default function NewTask({ form, onClose, onSaved }: { form: TaskForm & { options: Lists }; onClose: () => void; onSaved: () => void }) {
+  const opts = form.options;
+  const [status, setStatus] = useState('Pending');
+  const [taskDate, setTaskDate] = useState(form.today);
+  const [relatedTo, setRelatedTo] = useState('');
+  const [frequency, setFrequency] = useState('One-Time');
+  const [priority, setPriority] = useState('Regular');
   const [name, setName] = useState('');
-  const [member, setMember] = useState<Option | null>(form.members.find((m) => m.id === form.me) || null);
   const [client, setClient] = useState<Option | null>(null);
+  const [contact, setContact] = useState('');
+  const [mobile, setMobile] = useState('');
+  const [type, setType] = useState('Fresh');
+  const [member, setMember] = useState<Option | null>(form.members.find((m) => m.id === form.me) || null);
   const [deadline, setDeadline] = useState(form.today);
   const [time, setTime] = useState('19:00');
-  const [priority, setPriority] = useState('Regular');
-  const [photo, setPhoto] = useState(false);
-  const [video, setVideo] = useState(false);
   const [remarks, setRemarks] = useState('');
-  const [picker, setPicker] = useState<'member' | 'client' | null>(null);
-  const [busy, setBusy] = useState(false);
+  const [picking, setPicking] = useState<Picking>(null);
+  const [busy, setBusy] = useState<'' | 'add' | 'new'>('');
   const [err, setErr] = useState('');
+  const [added, setAdded] = useState(0);
+  const scroll = useRef<ScrollViewInstance>(null);
 
-  const save = async () => {
+  const setters: Record<keyof Lists, (v: string) => void> = { status: setStatus, type: setType, related_to: setRelatedTo, frequency: setFrequency, priority: setPriority };
+  const values: Record<keyof Lists, string> = { status, type, related_to: relatedTo, frequency, priority };
+  const titles: Record<keyof Lists, string> = { status: 'Task Status', type: 'Task Type', related_to: 'Task Related To', frequency: 'Task Frequency', priority: 'Priority' };
+
+  const close = () => (added ? onSaved() : onClose());
+
+  const save = async (andNew: boolean) => {
     setErr('');
-    if (name.trim().length < 3) return setErr('Write the task name.');
-    if (!member) return setErr('Choose who will do the task.');
-    if (!validDate(deadline)) return setErr('Enter the deadline as YYYY-MM-DD.');
-    if (deadline < form.today) return setErr('The deadline is already past.');
-    if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(time)) return setErr('Enter the time as HH:MM, for example 19:00.');
-    setBusy(true);
+    if (name.trim().length < 3) return setErr('Please enter Task Name.');
+    if (!member) return setErr('Choose Task Assign To.');
+    setBusy(andNew ? 'new' : 'add');
     try {
-      await post('/api/m/tasks/new', {
-        task_name: name.trim(), assigned_to: member.id, client_id: client?.id || '', deadline, time, priority,
-        photo_required: photo, video_required: video, remarks: remarks.trim(),
+      const r = await post<{ id: string }>('/api/m/tasks/new', {
+        status, task_date: taskDate, related_to: relatedTo, frequency, priority, task_name: name.trim(),
+        client_id: client?.id || '', client_name: client?.name || '', contact_person: contact.trim(), contact_mobile: mobile.trim(),
+        type, assigned_to: member.id, deadline, time, remarks: remarks.trim(),
       });
-      onSaved();
+      ToastAndroid.show(`Task ${r.id} added`, ToastAndroid.SHORT);
+      if (!andNew) return onSaved();
+      // Same as the website: keep the other fields, ready for the next task
+      setAdded((n) => n + 1);
+      setName('');
+      setRemarks('');
+      setStatus('Pending');
+      scroll.current?.scrollTo({ y: 0 });
     } catch (e: any) {
       setErr(e.message);
     } finally {
-      setBusy(false);
+      setBusy('');
     }
   };
 
-  const chip = (label: string, on: boolean, press: () => void) => (
-    <Pressable key={label} onPress={press} style={[st.chip, on && st.chipOn]}>
-      <Text style={[st.chipText, on && { color: '#fff' }]}>{label}</Text>
-    </Pressable>
+  const select = (label: string, text: string, hint: string, press: () => void, icon = '▾') => (
+    <View style={st.field}>
+      <Text style={st.label}>{label}</Text>
+      <Pressable onPress={press} style={st.select}>
+        <Text style={[st.selectText, !text && st.hint]} numberOfLines={1}>{text || hint}</Text>
+        <Text style={st.caret}>{icon}</Text>
+      </Pressable>
+    </View>
   );
-  const select = (text: string | undefined, hint: string, press: () => void) => (
-    <Pressable onPress={press} style={st.select}>
-      <Text style={[st.selectText, !text && { color: '#9A948A' }]}>{text || hint}</Text>
-      <Text style={st.caret}>▾</Text>
-    </Pressable>
-  );
+  const list = (k: keyof Lists) => select(titles[k], values[k], '-- Select --', () => setPicking(k));
 
   return (
-    <Modal visible transparent animationType="slide" onRequestClose={onClose}>
+    <Modal visible transparent animationType="slide" onRequestClose={close}>
       <KeyboardAvoidingView behavior="padding" style={st.overlay}>
         <View style={st.sheet}>
-          <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ gap: 10, paddingBottom: 10 }}>
-            <H>New task</H>
-            <Text style={st.label}>TASK</Text>
-            <TextInput value={name} onChangeText={setName} placeholder="What needs to be done?" placeholderTextColor="#9A948A" multiline style={[st.input, { minHeight: 70, textAlignVertical: 'top' }]} />
-
-            <Text style={st.label}>ASSIGN TO</Text>
-            {select(member?.name, 'Choose team member', () => setPicker('member'))}
-
-            <Text style={st.label}>CLIENT (OPTIONAL)</Text>
-            {select(client?.name, 'Choose client', () => setPicker('client'))}
-
-            <Text style={st.label}>DEADLINE{validDate(deadline) ? ` · ${fmtDate(deadline)}` : ''}</Text>
-            <View style={st.wrap}>
-              {[['Today', 0], ['Tomorrow', 1], ['In 3 days', 3], ['In 7 days', 7]].map(([l, n]) => {
-                const d = addDays(form.today, n as number);
-                return chip(l as string, deadline === d, () => setDeadline(d));
-              })}
+          <H style={st.title}>New Tasks For MDO Team</H>
+          <ScrollView ref={scroll} keyboardShouldPersistTaps="handled" contentContainerStyle={{ gap: 12, paddingBottom: 12 }}>
+            <View style={st.row}>
+              <View style={st.field}>
+                <Text style={st.label}>User Name</Text>
+                <View style={[st.select, { backgroundColor: C.bg }]}>
+                  <Text style={[st.selectText, { color: C.ink2 }]} numberOfLines={1}>{form.user_name}</Text>
+                </View>
+              </View>
+              {list('status')}
             </View>
-            <TextInput value={deadline} onChangeText={setDeadline} placeholder="YYYY-MM-DD" placeholderTextColor="#9A948A" keyboardType="numbers-and-punctuation" style={st.input} />
-
-            <Text style={st.label}>TIME</Text>
-            <View style={st.wrap}>
-              {TIMES.map((x) => chip(x, time === x, () => setTime(x)))}
-              <TextInput value={time} onChangeText={setTime} placeholder="HH:MM" placeholderTextColor="#9A948A" keyboardType="numbers-and-punctuation" style={[st.input, st.time]} />
+            <View style={st.row}>
+              {select('Task Date', dmy(taskDate), '', () => pickDate(taskDate, setTaskDate), '📅')}
+              {list('related_to')}
             </View>
-
-            <Text style={st.label}>PRIORITY</Text>
-            <View style={st.wrap}>{PRIORITIES.map((p) => chip(p, priority === p, () => setPriority(p)))}</View>
-
-            <Text style={st.label}>PROOF NEEDED BEFORE DONE</Text>
-            <View style={st.wrap}>
-              {chip(photo ? '✓ Photo' : 'Photo', photo, () => setPhoto(!photo))}
-              {chip(video ? '✓ Video' : 'Video', video, () => setVideo(!video))}
+            <View style={st.row}>
+              {list('frequency')}
+              {list('priority')}
             </View>
-
-            <Text style={st.label}>REMARKS (OPTIONAL)</Text>
-            <TextInput value={remarks} onChangeText={setRemarks} placeholder="Any details" placeholderTextColor="#9A948A" multiline style={[st.input, { minHeight: 60, textAlignVertical: 'top' }]} />
-
-            <ErrorBox text={err} />
-            <View style={{ flexDirection: 'row', gap: 8 }}>
-              <Btn label="Cancel" kind="ghost" onPress={onClose} disabled={busy} style={{ flex: 1 }} />
-              <Btn label="Create task" kind="gold" busy={busy} onPress={save} style={{ flex: 2 }} />
+            <View>
+              <Text style={st.label}>Task Name *</Text>
+              <TextInput value={name} onChangeText={setName} maxLength={255} placeholder="Enter task name..." placeholderTextColor={HINT} multiline style={[st.input, { minHeight: 76, textAlignVertical: 'top' }]} />
+            </View>
+            <View style={{ flexDirection: 'row' }}>{select('Company Name', client?.name || '', 'Type company name...', () => setPicking('client'))}</View>
+            <View style={st.row}>
+              <View style={st.field}>
+                <Text style={st.label}>Contact Person</Text>
+                <TextInput value={contact} onChangeText={setContact} placeholder="Name" placeholderTextColor={HINT} style={st.input} />
+              </View>
+              <View style={st.field}>
+                <Text style={st.label}>Contact Mobile</Text>
+                <TextInput value={mobile} onChangeText={setMobile} keyboardType="phone-pad" placeholder="Mobile number" placeholderTextColor={HINT} style={st.input} />
+              </View>
+            </View>
+            <View style={st.row}>
+              {list('type')}
+              {select('Task Assign To *', member?.name || '', '-- Assign --', () => setPicking('member'))}
+            </View>
+            <View style={st.row}>
+              {select('Deadline Date', dmy(deadline), '', () => pickDate(deadline, setDeadline), '📅')}
+              {select('Time', fmtTime(time), '', () => pickTime(time, setTime), '🕒')}
+            </View>
+            <View>
+              <Text style={st.label}>Remarks</Text>
+              <TextInput value={remarks} onChangeText={setRemarks} placeholder="Enter remarks..." placeholderTextColor={HINT} multiline style={[st.input, { minHeight: 60, textAlignVertical: 'top' }]} />
             </View>
           </ScrollView>
+          <ErrorBox text={err} />
+          <View style={st.buttons}>
+            <Btn label="Cancel" kind="ghost" onPress={close} disabled={!!busy} style={st.btn} />
+            <Btn label="Add & New" kind="primary" busy={busy === 'new'} disabled={!!busy} onPress={() => save(true)} style={st.btn} />
+            <Btn label="Add" kind="gold" busy={busy === 'add'} disabled={!!busy} onPress={() => save(false)} style={st.btn} />
+          </View>
         </View>
       </KeyboardAvoidingView>
-      {picker && (
+
+      {(picking === 'member' || picking === 'client') && (
         <SearchPicker
-          title={picker === 'member' ? 'Assign to' : 'Client'}
-          options={picker === 'member' ? form.members : form.clients}
+          title={picking === 'member' ? 'Task Assign To' : 'Company Name'}
+          options={picking === 'member' ? form.members : form.clients}
+          allowTyped={picking === 'client'}
           onPick={(o) => {
-            if (picker === 'member') setMember(o);
-            else setClient(o);
-            setPicker(null);
+            if (picking === 'member') setMember(o);
+            else setClient(o.name ? o : null);
+            setPicking(null);
           }}
-          onClose={() => setPicker(null)}
+          onClose={() => setPicking(null)}
+        />
+      )}
+      {!!picking && picking !== 'member' && picking !== 'client' && (
+        <ListPicker
+          title={titles[picking]}
+          options={picking === 'related_to' ? ['', ...opts.related_to] : opts[picking]}
+          value={values[picking]}
+          onPick={(v) => {
+            setters[picking](v);
+            setPicking(null);
+          }}
+          onClose={() => setPicking(null)}
         />
       )}
     </Modal>
   );
 }
 
+function ListPicker({ title, options, value, onPick, onClose }: { title: string; options: string[]; value: string; onPick: (v: string) => void; onClose: () => void }) {
+  return (
+    <Modal visible transparent animationType="fade" onRequestClose={onClose}>
+      <Pressable style={st.overlay} onPress={onClose}>
+        <View style={[st.sheet, { maxHeight: '75%' }]} onStartShouldSetResponder={() => true}>
+          <H>{title}</H>
+          <FlatList
+            data={options}
+            keyExtractor={(o) => o || 'none'}
+            renderItem={({ item }) => (
+              <Pressable onPress={() => onPick(item)} style={st.option}>
+                <Text style={[st.optionText, item === value && { fontWeight: '800', color: C.gold }]}>{item || '-- Select --'}</Text>
+                {item === value && <Text style={{ color: C.gold, fontWeight: '800' }}>✓</Text>}
+              </Pressable>
+            )}
+          />
+        </View>
+      </Pressable>
+    </Modal>
+  );
+}
+
+const HINT = '#9A948A';
 const st = StyleSheet.create({
   overlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.45)', justifyContent: 'flex-end' },
-  sheet: { backgroundColor: '#fff', borderTopLeftRadius: 22, borderTopRightRadius: 22, padding: 20, paddingBottom: 28, maxHeight: '92%' },
-  label: { fontSize: 11, fontWeight: '800', color: C.ink2, letterSpacing: 0.5, marginTop: 4 },
-  wrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, alignItems: 'center' },
-  chip: { paddingHorizontal: 14, paddingVertical: 10, borderRadius: 20, backgroundColor: '#fff', borderWidth: 1, borderColor: C.line },
-  chipOn: { backgroundColor: C.dark, borderColor: C.dark },
-  chipText: { fontSize: 13, fontWeight: '700', color: C.ink },
-  input: { borderWidth: 1, borderColor: C.line, borderRadius: 12, padding: 12, fontSize: 15, backgroundColor: '#fff', color: C.ink },
-  time: { width: 90, paddingVertical: 8 },
-  select: { flexDirection: 'row', alignItems: 'center', borderWidth: 1, borderColor: C.line, borderRadius: 12, padding: 12 },
+  sheet: { backgroundColor: '#fff', borderTopLeftRadius: 22, borderTopRightRadius: 22, padding: 18, paddingBottom: 24, maxHeight: '93%' },
+  title: { textAlign: 'center', marginBottom: 14 },
+  row: { flexDirection: 'row', gap: 10 },
+  field: { flex: 1, minWidth: 0 },
+  label: { fontSize: 13, fontWeight: '700', color: C.ink2, marginBottom: 5 },
+  input: { borderWidth: 1, borderColor: C.line, borderRadius: 12, paddingHorizontal: 12, paddingVertical: 10, minHeight: 48, fontSize: 15, backgroundColor: '#fff', color: C.ink },
+  select: { flexDirection: 'row', alignItems: 'center', gap: 6, borderWidth: 1, borderColor: C.line, borderRadius: 12, paddingHorizontal: 12, minHeight: 48, backgroundColor: '#fff' },
   selectText: { flex: 1, fontSize: 15, color: C.ink },
-  caret: { fontSize: 16, color: C.ink2 },
+  hint: { color: HINT },
+  caret: { fontSize: 14, color: C.ink2 },
+  buttons: { flexDirection: 'row', gap: 8, paddingTop: 12, borderTopWidth: 1, borderTopColor: C.line },
+  btn: { flex: 1, paddingHorizontal: 6 },
+  option: { flexDirection: 'row', justifyContent: 'space-between', paddingVertical: 15, borderBottomWidth: 1, borderBottomColor: C.line },
+  optionText: { fontSize: 16, color: C.ink },
 });

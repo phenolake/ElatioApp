@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Alert, FlatList, Image, Linking, Modal, Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, ToastAndroid, View } from 'react-native';
+import { Alert, FlatList, Image, Linking, Modal, Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { BASE, get, post, Task, User } from '../api';
 import { chooseSource, pickMedia, prepareMedia, uploadReady } from '../media';
 import NewTask, { TaskForm } from './NewTask';
@@ -69,7 +69,7 @@ export default function Tasks({ team = false }: { team?: boolean }) {
   // Who may create tasks is decided by the server. If it says no (or is an older version), the button stays hidden.
   useEffect(() => {
     get<TaskForm>('/api/m/tasks/form')
-      .then((f) => setForm(f.can_create ? f : null))
+      .then((f) => setForm(f.can_create && f.options ? f : null))
       .catch(() => setForm(null));
   }, []);
 
@@ -306,14 +306,13 @@ export default function Tasks({ team = false }: { team?: boolean }) {
           <Btn label="+ New task" kind="gold" big onPress={() => setCreating(true)} />
         </View>
       )}
-      {creating && form && (
+      {creating && form?.options && (
         <NewTask
-          form={form}
+          form={{ ...form, options: form.options }}
           onClose={() => setCreating(false)}
           onSaved={async () => {
             setCreating(false);
             setTab('Pending');
-            ToastAndroid.show('Task created', ToastAndroid.SHORT);
             await load();
           }}
         />

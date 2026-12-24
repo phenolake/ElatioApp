@@ -318,7 +318,7 @@ function AddEntry({ book, lists, onClose, onSaved }: { book: Book; lists: NonNul
   );
 }
 
-export function SearchPicker({ title, options, onPick, onClose }: { title: string; options: { id: string; name: string }[]; onPick: (o: { id: string; name: string }) => void; onClose: () => void }) {
+export function SearchPicker({ title, options, onPick, onClose, allowTyped }: { allowTyped?: boolean; title: string; options: { id: string; name: string }[]; onPick: (o: { id: string; name: string }) => void; onClose: () => void }) {
   const [q, setQ] = useState('');
   const shown = useMemo(() => {
     const s = q.trim().toLowerCase();
@@ -330,11 +330,16 @@ export function SearchPicker({ title, options, onPick, onClose }: { title: strin
         <View style={[st.sheet, { height: '80%' }]}>
           <H>{title}</H>
           <TextInput value={q} onChangeText={setQ} autoFocus placeholder="Search…" placeholderTextColor="#9A948A" style={[st.input, { marginTop: 8 }]} />
+          {allowTyped && (
+            <Pressable onPress={() => onPick({ id: '', name: q.trim() })} style={st.option}>
+              <Text style={[st.optionText, { color: C.gold, fontWeight: '800' }]}>{q.trim() ? `Use “${q.trim()}”` : 'None'}</Text>
+            </Pressable>
+          )}
           <FlatList
             data={shown}
             keyExtractor={(o) => o.id}
             keyboardShouldPersistTaps="handled"
-            ListEmptyComponent={<Muted style={{ textAlign: 'center', marginTop: 20 }}>Nothing found. Ask Admin to add it on the website.</Muted>}
+            ListEmptyComponent={allowTyped ? undefined : <Muted style={{ textAlign: 'center', marginTop: 20 }}>Nothing found. Ask Admin to add it on the website.</Muted>}
             renderItem={({ item }) => (
               <Pressable onPress={() => onPick(item)} style={st.option}>
                 <Text style={st.optionText}>{item.name}</Text>
