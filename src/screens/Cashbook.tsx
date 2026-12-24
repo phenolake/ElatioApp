@@ -318,7 +318,7 @@ function AddEntry({ book, lists, onClose, onSaved }: { book: Book; lists: NonNul
   );
 }
 
-function SearchPicker({ title, options, onPick, onClose }: { title: string; options: { id: string; name: string }[]; onPick: (o: { id: string; name: string }) => void; onClose: () => void }) {
+export function SearchPicker({ title, options, onPick, onClose }: { title: string; options: { id: string; name: string }[]; onPick: (o: { id: string; name: string }) => void; onClose: () => void }) {
   const [q, setQ] = useState('');
   const shown = useMemo(() => {
     const s = q.trim().toLowerCase();

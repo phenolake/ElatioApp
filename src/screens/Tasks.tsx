@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Alert, FlatList, Image, Linking, Modal, Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Alert, FlatList, Image, Linking, Modal, Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, ToastAndroid, View } from 'react-native';
 import { BASE, get, post, Task, User } from '../api';
 import { chooseSource, pickMedia, prepareMedia, uploadReady } from '../media';
+import NewTask, { TaskForm } from './NewTask';
 import { Btn, C, ErrorBox, fmtDate, fmtTime, H, Loading, Muted, Pill } from '../ui';
 
 // done_date may be "YYYY-MM-DD" or "YYYY-MM-DD HH:MM[:SS]" (also with a "T").
@@ -46,6 +47,8 @@ export default function Tasks({ team = false }: { team?: boolean }) {
   const [reviewTask, setReviewTask] = useState<Task | null>(null);
   const [newDeadline, setNewDeadline] = useState('');
   const [open, setOpen] = useState('');
+  const [form, setForm] = useState<TaskForm | null>(null);
+  const [creating, setCreating] = useState(false);
 
   const load = useCallback(async () => {
     setErr('');
@@ -62,6 +65,13 @@ export default function Tasks({ team = false }: { team?: boolean }) {
   useEffect(() => {
     load();
   }, [load]);
+
+  // Who may create tasks is decided by the server. If it says no (or is an older version), the button stays hidden.
+  useEffect(() => {
+    get<TaskForm>('/api/m/tasks/form')
+      .then((f) => setForm(f.can_create ? f : null))
+      .catch(() => setForm(null));
+  }, []);
 
   const headView = team && !!user?.is_head;
   const members = useMemo(() => Array.from(new Set((tasks || []).map((t) => t.assigned_to).filter(Boolean))).sort(), [tasks]);
@@ -199,7 +209,7 @@ export default function Tasks({ team = false }: { team?: boolean }) {
       <FlatList
         data={list}
         keyExtractor={(t) => t.id}
-        contentContainerStyle={{ padding: 16, paddingTop: 8, paddingBottom: 40 }}
+        contentContainerStyle={{ padding: 16, paddingTop: 8, paddingBottom: form ? 110 : 40 }}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={async () => { setRefreshing(true); await load(); setRefreshing(false); }} colors={[C.gold]} />}
         ListEmptyComponent={<Muted style={{ textAlign: 'center', marginTop: 40 }}>No tasks here.</Muted>}
         renderItem={({ item: t }) => {
@@ -291,6 +301,24 @@ export default function Tasks({ team = false }: { team?: boolean }) {
         }}
       />
 
+      {form && (
+        <View style={st.fabWrap}>
+          <Btn label="+ New task" kind="gold" big onPress={() => setCreating(true)} />
+        </View>
+      )}
+      {creating && form && (
+        <NewTask
+          form={form}
+          onClose={() => setCreating(false)}
+          onSaved={async () => {
+            setCreating(false);
+            setTab('Pending');
+            ToastAndroid.show('Task created', ToastAndroid.SHORT);
+            await load();
+          }}
+        />
+      )}
+
       <Modal visible={!!extTask} transparent animationType="fade" onRequestClose={() => setExtTask(null)}>
         <View style={st.overlay}>
           <View style={st.sheet}>
@@ -354,6 +382,7 @@ const st = StyleSheet.create({
   lateLine: { fontSize: 14, color: C.red, fontWeight: '700' },
   call: { fontSize: 15, fontWeight: '800', color: C.blue, paddingVertical: 4 },
   actions: { flexDirection: 'row', gap: 8, marginTop: 10 },
+  fabWrap: { position: 'absolute', left: 16, right: 16, bottom: 20 },
   overlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.45)', justifyContent: 'flex-end' },
   sheet: { backgroundColor: '#fff', borderTopLeftRadius: 22, borderTopRightRadius: 22, padding: 20, paddingBottom: 32, gap: 4 },
 });
