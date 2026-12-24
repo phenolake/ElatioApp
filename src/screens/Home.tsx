@@ -24,7 +24,7 @@ export default function Home({ go, onLogout }: { go: (r: Route) => void; onLogou
           setTasks({
             pending: open.length,
             overdue: open.filter((t) => t.deadline && t.deadline < r.today).length,
-            today: open.filter((t) => t.deadline === r.today).length,
+            today: open.filter((t) => t.deadline && t.deadline <= r.today).length,
           });
         })
         .catch(() => {});

@@ -16,6 +16,9 @@ const missingProof = (t: Task) => [t.photo_required && !hasKind(t, 'photo') ? 'p
 
 const isDone = (t: Task) => t.status.toLowerCase().startsWith('done');
 
+// Due today = everything still pending whose deadline is today or already past.
+const isDue = (t: Task, today: string) => !isDone(t) && !!t.deadline && t.deadline <= today;
+
 // Late = finished after the deadline day, or on the deadline day after the deadline time (when both times are known).
 function isLate(t: Task) {
   if (/late/i.test(t.status)) return true;
@@ -84,7 +87,7 @@ export default function Tasks({ team = false }: { team?: boolean }) {
         const done = isDone(t);
         if (member && t.assigned_to !== member) return false;
         if (tab === 'Pending' && done) return false;
-        if (tab === 'Today' && (done || t.deadline !== today)) return false;
+        if (tab === 'Today' && !isDue(t, today)) return false;
         if (tab === 'Done' && !done) return false;
         if (tab === 'Ext' && t.ext_status.toLowerCase() !== 'requested') return false;
         if (q && !`${t.name} ${t.client} ${t.id} ${t.assigned_to}`.toLowerCase().includes(q)) return false;
@@ -96,7 +99,7 @@ export default function Tasks({ team = false }: { team?: boolean }) {
   const counts = useMemo(() => {
     const base = (tasks || []).filter((t) => !member || t.assigned_to === member);
     const open = base.filter((t) => !isDone(t));
-    return { Pending: open.length, Today: open.filter((t) => t.deadline === today).length, Done: base.length - open.length, Ext: base.filter((t) => t.ext_status.toLowerCase() === 'requested').length };
+    return { Pending: open.length, Today: open.filter((t) => isDue(t, today)).length, Done: base.length - open.length, Ext: base.filter((t) => t.ext_status.toLowerCase() === 'requested').length };
   }, [tasks, member, today]);
 
   const attach = async (t: Task, kind: 'photo' | 'video') => {
