@@ -1,26 +1,30 @@
 // Supervisor Payment (cash book) for the Operations team.
 // Same tblPayments as the website's Supervisor Payment dashboard. New entries are Pending until Admin approves them.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, FlatList, KeyboardAvoidingView, type LayoutChangeEvent, Modal, Pressable, RefreshControl, ScrollView, type ScrollViewInstance, StyleSheet, Text, TextInput, View } from 'react-native';
-import { del, get, post } from '../api';
+import { Alert, FlatList, Image, KeyboardAvoidingView, type LayoutChangeEvent, Modal, Pressable, RefreshControl, ScrollView, type ScrollViewInstance, StyleSheet, Text, TextInput, View } from 'react-native';
+import { BASE, del, get, post, upload } from '../api';
 import { getFixedClient, setFixedClient } from '../fixedClient';
+import { chooseSource, pickMedia } from '../media';
+import { useDictation } from '../useDictation';
 import { Btn, C, Card, ErrorBox, fmtDate, H, Loading, Muted, Pill } from '../ui';
 
 type Book = { id: string; name: string };
 type Entry = {
   id: number; date: string; type: string; label: string; payee: string; amount: number; in: boolean; mode: string;
-  client: string; description: string; status: string; reject_reason: string; created_by: string; created_at: string;
+  client: string; description: string; status: string; reject_reason: string; created_by: string; created_at: string; photo?: boolean;
 };
 type Data = {
+  /** Entry types the server refuses without a photo of the payment. Missing on older servers. */
+  photo_types?: string[];
   books: Book[]; message?: string; book?: Book; summary?: { in: number; out: number; balance: number }; entries?: Entry[];
   lists?: { heads: string[]; contractors: string[]; clients: { id: string; name: string }[]; supervisors: Book[] };
 };
 type Tab = 'All' | 'Pending' | 'Approved' | 'Rejected';
 const TYPES = [
-  { type: 'PROJECT_EXPENSE', label: 'Site Expense', payee: 'Expense name' },
-  { type: 'CONTRACTOR_PAYMENT', label: 'Contractor Payment', payee: 'Contractor' },
-  { type: 'VENDOR_PAYMENT', label: 'Vendor Payment', payee: 'Vendor name' },
-  { type: 'CASH_TRANSFER', label: 'Transfer to supervisor', payee: 'Given to' },
+  { type: 'PROJECT_EXPENSE', label: 'Site', payee: 'Expense name' },
+  { type: 'CONTRACTOR_PAYMENT', label: 'Contractor', payee: 'Contractor' },
+  { type: 'VENDOR_PAYMENT', label: 'Vendor', payee: 'Vendor name' },
+  { type: 'CASH_TRANSFER', label: 'Transfer', payee: 'Given to' },
 ] as const;
 const MODES = ['Cash', 'UPI'];
 
@@ -39,6 +43,7 @@ export default function Cashbook() {
   const [refreshing, setRefreshing] = useState(false);
   const [adding, setAdding] = useState(false);
   const [busyId, setBusyId] = useState(0);
+  const [viewing, setViewing] = useState(0);
 
   const load = useCallback(async (book = bookId) => {
     setErr('');
@@ -162,6 +167,11 @@ export default function Cashbook() {
                 {!!e.client && <Muted>🏢 {data.lists?.clients.find((c) => c.id === e.client)?.name || e.client}</Muted>}
                 {!!e.description && <Muted>{e.description}</Muted>}
                 {e.status === 'Rejected' && !!e.reject_reason && <Text style={st.reject}>Rejected: {e.reject_reason}</Text>}
+                {!!e.photo && (
+                  <Pressable onPress={() => setViewing(e.id)} hitSlop={8} style={{ alignSelf: 'flex-start', paddingVertical: 2 }}>
+                    <Text style={st.viewPhoto}>📷 Payment photo</Text>
+                  </Pressable>
+                )}
                 {canDelete && (
                   <Text style={st.delete} onPress={() => remove(e)}>
                     {busyId === e.id ? 'Deleting…' : 'Delete'}
@@ -179,10 +189,19 @@ export default function Cashbook() {
       <View style={st.fabWrap}>
         <Btn label="+ Add expense" kind="gold" big onPress={() => setAdding(true)} />
       </View>
+      {!!viewing && (
+        <Modal visible transparent animationType="fade" onRequestClose={() => setViewing(0)}>
+          <Pressable style={st.viewer} onPress={() => setViewing(0)}>
+            <Image source={{ uri: `${BASE}/api/m/cashbook/${viewing}/photo` }} resizeMode="contain" style={{ flex: 1, width: '100%' }} />
+            <Text style={st.viewerText}>Tap to close</Text>
+          </Pressable>
+        </Modal>
+      )}
       {adding && data.book && (
         <AddEntry
           book={data.book}
           lists={data.lists!}
+          photoTypes={data.photo_types || []}
           onClose={() => setAdding(false)}
           onSaved={async () => {
             setAdding(false);
@@ -195,7 +214,7 @@ export default function Cashbook() {
   );
 }
 
-function AddEntry({ book, lists, onClose, onSaved }: { book: Book; lists: NonNullable<Data['lists']>; onClose: () => void; onSaved: () => void }) {
+function AddEntry({ book, lists, photoTypes, onClose, onSaved }: { photoTypes: string[]; book: Book; lists: NonNullable<Data['lists']>; onClose: () => void; onSaved: () => void }) {
   const [type, setType] = useState<(typeof TYPES)[number]['type']>('PROJECT_EXPENSE');
   const [date, setDate] = useState(ymd(new Date()));
   const [fixedId, setFixedId] = useState(() => getFixedClient(book.id));
@@ -206,10 +225,13 @@ function AddEntry({ book, lists, onClose, onSaved }: { book: Book; lists: NonNul
   const [amount, setAmount] = useState('');
   const [mode, setMode] = useState('Cash');
   const [desc, setDesc] = useState('');
+  const [photo, setPhoto] = useState<{ uri: string; name: string; type: string } | null>(null);
   const [picker, setPicker] = useState<'client' | 'payee' | null>(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
   const t = TYPES.find((x) => x.type === type)!;
+  const mic = useDictation(desc, setDesc, setErr);
+  const needPhoto = photoTypes.includes(type);
   const yesterday = ymd(new Date(Date.now() - 86400000));
 
   // Keep the field being typed in above the keypad: scroll to it on focus, and again when the keypad shrinks the form.
@@ -242,6 +264,21 @@ function AddEntry({ book, lists, onClose, onSaved }: { book: Book; lists: NonNul
     : type === 'CONTRACTOR_PAYMENT' ? lists.contractors.map((h) => ({ id: h, name: h }))
     : type === 'CASH_TRANSFER' ? lists.supervisors : [];
 
+  // Sent as it is: the location stamp would cover the amount on a receipt or UPI screenshot.
+  const addPhoto = async () => {
+    const source = await chooseSource(false);
+    if (!source) return;
+    setErr('');
+    try {
+      const a = await pickMedia(false, source);
+      if (!a) return;
+      const ext = (a.fileName?.split('.').pop() || a.uri.split('.').pop() || 'jpg').toLowerCase().split('?')[0];
+      setPhoto({ uri: a.uri, name: `payment.${ext}`, type: a.mimeType || 'image/jpeg' });
+    } catch (e: any) {
+      setErr(e.message);
+    }
+  };
+
   const save = async () => {
     setErr('');
     const amt = parseFloat(amount.replace(/,/g, ''));
@@ -250,9 +287,12 @@ function AddEntry({ book, lists, onClose, onSaved }: { book: Book; lists: NonNul
     if (!payeeVal) return setErr(`Choose ${t.payee.toLowerCase()}.`);
     if (type !== 'CASH_TRANSFER' && !client) return setErr('Choose the client / site.');
     if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return setErr('Enter the date as YYYY-MM-DD.');
+    if (needPhoto && !photo) return setErr('Attach a photo as proof of payment.');
     setBusy(true);
     try {
-      await post('/api/m/cashbook', { book: book.id, type, date, payee: payeeVal, client_id: type === 'CASH_TRANSFER' ? '' : client?.id || '', amount: amt, mode, description: desc.trim() });
+      const entry = { book: book.id, type, date, payee: payeeVal, client_id: type === 'CASH_TRANSFER' ? '' : client?.id || '', amount: amt, mode, description: desc.trim() };
+      if (needPhoto && photo) await upload('/api/m/cashbook', photo, { ...entry, amount: String(amt) });
+      else await post('/api/m/cashbook', entry);
       onSaved();
     } catch (e: any) {
       setErr(e.message);
@@ -268,10 +308,10 @@ function AddEntry({ book, lists, onClose, onSaved }: { book: Book; lists: NonNul
           <H>Add expense · {book.name}</H>
           <ScrollView ref={scroll} onLayout={reveal} keyboardShouldPersistTaps="handled" contentContainerStyle={{ gap: 10, paddingBottom: 10 }}>
             <Text style={st.label}>TYPE</Text>
-            <View style={st.wrap}>
+            <View style={{ flexDirection: 'row', gap: 6 }}>
               {TYPES.map((x) => (
-                <Pressable key={x.type} onPress={() => { setType(x.type); setPayee(null); }} style={[st.chip, type === x.type && st.chipOn]}>
-                  <Text style={[st.chipText, type === x.type && { color: '#fff' }]}>{x.label}</Text>
+                <Pressable key={x.type} onPress={() => { setType(x.type); setPayee(null); setErr(''); }} style={[st.chip, st.typeChip, type === x.type && st.chipOn]}>
+                  <Text numberOfLines={1} adjustsFontSizeToFit style={[st.chipText, type === x.type && { color: '#fff' }]}>{x.label}</Text>
                 </Pressable>
               ))}
             </View>
@@ -335,16 +375,38 @@ function AddEntry({ book, lists, onClose, onSaved }: { book: Book; lists: NonNul
               </View>
             </View>
 
+            {needPhoto && (
+              <>
+                <Text style={st.label}>PROOF OF PAYMENT *</Text>
+                <Pressable onPress={addPhoto} style={[st.proof, !photo && { borderColor: C.gold, borderStyle: 'dashed' }]}>
+                  {photo ? <Image source={{ uri: photo.uri }} style={st.proofImg} /> : <Text style={{ fontSize: 24 }}>📷</Text>}
+                  <View style={{ flex: 1 }}>
+                    <Text style={st.fixText}>{photo ? 'Photo attached ✓' : 'Attach payment photo'}</Text>
+                    <Muted style={{ fontSize: 12 }}>{photo ? 'Tap to change' : 'Bill, receipt or UPI screenshot. Needed to save.'}</Muted>
+                  </View>
+                </Pressable>
+              </>
+            )}
+
             <View onLayout={place('desc')} style={{ gap: 10 }}>
-              <Text style={st.label}>DETAILS</Text>
-              <TextInput {...focus('desc')} value={desc} onChangeText={setDesc} placeholder="What was it for? (e.g. Rapido to Sector 50 site)" placeholderTextColor="#9A948A" multiline style={[st.input, { height: 80, textAlignVertical: 'top' }]} />
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                <Text style={[st.label, { flex: 1 }]}>{mic.lang ? 'LISTENING… SPEAK NOW' : 'DETAILS'}</Text>
+                {([['en-IN', 'English'], ['hi-IN', 'हिंदी']] as const).map(([l, name]) => (
+                  (!mic.lang || mic.lang === l) && (
+                    <Pressable key={l} onPress={() => mic.toggle(l)} hitSlop={4} accessibilityLabel={`Speak in ${name}`} style={[st.chip, { marginRight: 0 }, mic.lang === l && { backgroundColor: C.red, borderColor: C.red }]}>
+                      <Text style={[st.chipText, mic.lang === l && { color: '#fff' }]}>{mic.lang === l ? '■ Stop' : `🎤 ${name}`}</Text>
+                    </Pressable>
+                  )
+                ))}
+              </View>
+              <TextInput {...focus('desc')} editable={!mic.lang} value={desc} onChangeText={setDesc} placeholder="What was it for? (e.g. Rapido to Sector 50 site)" placeholderTextColor="#9A948A" multiline style={[st.input, { height: 80, textAlignVertical: 'top' }]} />
             </View>
             <Muted>Goes to Admin for approval. It counts in your balance once approved.</Muted>
           </ScrollView>
           <ErrorBox text={err} />
           <View style={{ flexDirection: 'row', gap: 8, paddingTop: 10 }}>
             <Btn label="Cancel" kind="ghost" onPress={onClose} style={{ flex: 1 }} />
-            <Btn label="Save" kind="gold" busy={busy} onPress={save} style={{ flex: 2 }} />
+            <Btn label="Save" kind="gold" busy={busy} disabled={!!mic.lang} onPress={save} style={{ flex: 2 }} />
           </View>
         </View>
       </KeyboardAvoidingView>
@@ -426,6 +488,12 @@ const st = StyleSheet.create({
   label: { fontSize: 11, fontWeight: '800', color: C.ink2, letterSpacing: 0.5, marginTop: 4 },
   wrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
   chip: { paddingHorizontal: 12, paddingVertical: 8, borderRadius: 20, backgroundColor: '#fff', borderWidth: 1, borderColor: C.line, marginRight: 6 },
+  typeChip: { flex: 1, paddingHorizontal: 6, marginRight: 0, alignItems: 'center' },
+  proof: { flexDirection: 'row', alignItems: 'center', gap: 12, borderWidth: 1, borderColor: C.line, borderRadius: 12, padding: 12 },
+  proofImg: { width: 52, height: 52, borderRadius: 8, backgroundColor: C.bg },
+  viewPhoto: { fontSize: 13, fontWeight: '700', color: C.blue },
+  viewer: { flex: 1, backgroundColor: 'rgba(0,0,0,0.92)', paddingVertical: 48, alignItems: 'center' },
+  viewerText: { color: '#fff', fontSize: 14, marginTop: 12 },
   chipOn: { backgroundColor: C.dark, borderColor: C.dark },
   chipText: { fontSize: 13, fontWeight: '700', color: C.ink },
   input: { borderWidth: 1, borderColor: C.line, borderRadius: 12, padding: 12, fontSize: 15, backgroundColor: '#fff', color: C.ink },

@@ -2,14 +2,14 @@
   "expo": {
     "name": "Elatio",
     "slug": "elatio",
-    "version": "1.10.0",
+    "version": "1.11.0",
     "orientation": "default",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "light",
     "backgroundColor": "#1C1C1E",
     "android": {
       "package": "in.elatio.operations",
-      "versionCode": 16,
+      "versionCode": 17,
       "adaptiveIcon": {
         "backgroundColor": "#000000",
         "foregroundImage": "./assets/android-icon-foreground.png",
@@ -52,6 +52,13 @@
           "cameraPermission": "Elatio uses the camera for daily site photos and videos.",
           "photosPermission": "Elatio lets you pick site photos from your gallery.",
           "microphonePermission": "Elatio records sound with site videos."
+        }
+      ],
+      [
+        "expo-speech-recognition",
+        {
+          "microphonePermission": "Elatio uses the microphone for site videos and to write what you say.",
+          "speechRecognitionPermission": "Elatio writes what you say in the details box."
         }
       ]
     ],
