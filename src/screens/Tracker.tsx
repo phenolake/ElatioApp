@@ -67,15 +67,6 @@ export default function Tracker({ viewUser }: { viewUser?: string }) {
   const running = summary && rows?.length && !rows[rows.length - 1].exit && !summary.check_out ? rows[rows.length - 1] : undefined;
   const since = Math.max(0, Math.floor((now - loadedAt) / 60000));
 
-  // All photos of the day together in one row, in time order
-  const photos = summary && rows
-    ? rows.flatMap((r) =>
-        ([[r.arrive_photo, 'Start', r.entry], [r.leave_photo, 'End', r.exit]] as const).flatMap(([id, label, time]) =>
-          id ? [{ key: `${r.id}${label}`, id, name: `${kindOf(r.type).icon} ${r.place || r.type}`, when: `${label} ${fmtTime(time)}` }] : [],
-        ),
-      )
-    : [];
-
   const openSite = rows ? [...rows].reverse().find((r) => r.type === 'Work' && r.entry && !r.exit) : undefined;
 
   const openPicker = async () => {
@@ -120,6 +111,12 @@ export default function Tracker({ viewUser }: { viewUser?: string }) {
     return uploadReady<{ rows: TrackRow[] }>('/api/m/tracker', { uri: s.uri, name: `${action}.jpg`, type: 'image/jpeg', fix: f }, { action, place });
   };
 
+  // Back from lunch to the same site: the visit goes on, so no new photo
+  const backFromLunch = (place: string) => {
+    const before = running?.type === 'Lunch' && rows ? rows[rows.length - 2] : undefined;
+    return !!before?.site && before.place.trim().toLowerCase() === place.trim().toLowerCase();
+  };
+
   // One tap ends what is running and starts the next. A photo is taken when reaching a site and when leaving one (not for lunch).
   const start = async (kind: Kind, place = '', workNote = '') => {
     setPicker(false);
@@ -129,7 +126,7 @@ export default function Tracker({ viewUser }: { viewUser?: string }) {
     try {
       const f = await getFix();
       const fields = { action: 'start', kind, place, note: workNote };
-      if (kind === 'visit' || (kind !== 'lunch' && running?.site)) {
+      if ((kind === 'visit' && !backFromLunch(place)) || (kind !== 'lunch' && running?.site)) {
         const a = await pickMedia(false, 'camera');
         if (!a) return;
         const s = await stampCameraPhoto({ uri: a.uri, width: a.width, height: a.height }, f);
@@ -285,15 +282,21 @@ export default function Tracker({ viewUser }: { viewUser?: string }) {
         )}
 
         <Card>
-          <H>Today · {rows.filter((r) => (summary ? r.site : r.type === 'Work')).length} visits · {km} km</H>
-          {photos.length > 0 && (
+          <H>Today · {summary?.visits ?? rows.filter((r) => r.type === 'Work').length} visits · {km} km</H>
+          {!!summary?.boxes?.length && (
             <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginTop: 10, marginBottom: 12 }} contentContainerStyle={{ gap: 10 }}>
-              {photos.map((p) => (
-                <Pressable key={p.key} style={{ width: 84 }} onPress={() => setView({ id: p.id, title: `${p.name} · ${p.when}` })}>
-                  <Image source={{ uri: `${BASE}/api/m/file/${p.id}` }} style={st.thumb} />
-                  <Text style={[st.thumbCap, { fontWeight: '700', color: C.ink }]} numberOfLines={1}>{p.name}</Text>
-                  <Text style={[st.thumbCap, { marginTop: 0 }]}>{p.when}</Text>
-                </Pressable>
+              {summary.boxes.map((b, i) => (
+                <View key={i} style={st.box}>
+                  <Text style={st.boxTitle} numberOfLines={1}>{b.title === 'Attendance' ? '🕘' : '📍'} {b.title}</Text>
+                  <View style={{ flexDirection: 'row', gap: 6 }}>
+                    {([[b.start_photo, 'Start', b.start], [b.end_photo, 'End', b.end]] as const).map(([id, label, time]) => (
+                      <Pressable key={label} disabled={!id} onPress={() => id && setView({ id, title: `${b.title} · ${label} ${fmtTime(time)}` })}>
+                        {id ? <Image source={{ uri: `${BASE}/api/m/file/${id}` }} style={st.boxPic} /> : <View style={[st.boxPic, st.boxNone]}><Muted>–</Muted></View>}
+                        <Text style={st.boxCap}>{label}{'\n'}{time ? fmtTime(time) : '–'}</Text>
+                      </Pressable>
+                    ))}
+                  </View>
+                </View>
               ))}
             </ScrollView>
           )}
@@ -420,6 +423,11 @@ const st = StyleSheet.create({
   place: { fontSize: 15, fontWeight: '700', color: C.ink },
   thumb: { width: 84, height: 112, borderRadius: 10, backgroundColor: C.line },
   thumbCap: { fontSize: 11, color: C.ink2, marginTop: 3 },
+  box: { borderWidth: 1, borderColor: C.line, borderRadius: 14, padding: 8, backgroundColor: C.bg },
+  boxTitle: { fontSize: 13, fontWeight: '700', color: C.ink, marginBottom: 6, maxWidth: 150 },
+  boxPic: { width: 72, height: 96, borderRadius: 8, backgroundColor: C.line },
+  boxNone: { alignItems: 'center', justifyContent: 'center', backgroundColor: 'transparent', borderWidth: 1, borderStyle: 'dashed', borderColor: C.ink2 },
+  boxCap: { fontSize: 10.5, color: C.ink2, marginTop: 3, textAlign: 'center', width: 72 },
   viewer: { flex: 1, backgroundColor: 'rgba(0,0,0,0.92)', alignItems: 'center', justifyContent: 'center', padding: 12 },
   viewerText: { color: '#fff', fontWeight: '700', fontSize: 14, marginTop: 8, textAlign: 'center' },
   mHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', padding: 16, paddingTop: 48 },
