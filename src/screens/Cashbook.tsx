@@ -16,14 +16,17 @@ type Entry = {
 type Data = {
   /** Entry types the server refuses without a photo of the payment. Missing on older servers. */
   photo_types?: string[];
-  books: Book[]; message?: string; book?: Book; summary?: { in: number; out: number; balance: number }; entries?: Entry[];
-  lists?: { heads: string[]; contractors: string[]; clients: { id: string; name: string }[]; supervisors: Book[] };
+  books: Book[]; message?: string; book?: Book; 
+  /** balance counts Pending entries too; approved is without them. Older servers send no approved, and count approved entries only. */
+  summary?: { in: number; out: number; balance: number; approved?: number }; entries?: Entry[];
+  /** vendors: missing on older servers, which also can't add a new contractor / vendor. */
+  lists?: { heads: string[]; contractors: string[]; vendors?: string[]; clients: { id: string; name: string }[]; supervisors: Book[] };
 };
 type Tab = 'All' | 'Pending' | 'Approved' | 'Rejected';
 const TYPES = [
   { type: 'PROJECT_EXPENSE', label: 'Site', payee: 'Expense name' },
   { type: 'CONTRACTOR_PAYMENT', label: 'Contractor', payee: 'Contractor' },
-  { type: 'VENDOR_PAYMENT', label: 'Vendor', payee: 'Vendor name' },
+  { type: 'VENDOR_PAYMENT', label: 'Vendor', payee: 'Vendor' },
   { type: 'CASH_TRANSFER', label: 'Transfer', payee: 'Given to' },
 ] as const;
 const MODES = ['Cash', 'UPI'];
@@ -139,7 +142,10 @@ export default function Cashbook() {
                 <Text style={st.balLabel}>Net balance</Text>
                 <Text style={[st.balVal, s.balance < 0 && { color: '#F29B8B' }]}>{rupees(s.balance)}</Text>
               </View>
-              <Text style={st.note}>Balance counts approved entries only · Spent today {rupees(todayOut)}</Text>
+              <Text style={st.note}>
+                {s.approved === undefined ? 'Balance counts approved entries only' : s.approved === s.balance ? 'Balance counts pending entries too' : `Pending entries included · Approved only ${rupees(s.approved)}`}
+                {' · '}Spent today {rupees(todayOut)}
+              </Text>
             </View>
             <View style={st.tabs}>
               {(['All', 'Pending', 'Approved', 'Rejected'] as Tab[]).map((k) => (
@@ -203,6 +209,7 @@ export default function Cashbook() {
           lists={data.lists!}
           photoTypes={data.photo_types || []}
           onClose={() => setAdding(false)}
+          onListsChanged={() => load()}
           onSaved={async () => {
             setAdding(false);
             setTab('All');
@@ -214,7 +221,7 @@ export default function Cashbook() {
   );
 }
 
-function AddEntry({ book, lists, photoTypes, onClose, onSaved }: { photoTypes: string[]; book: Book; lists: NonNullable<Data['lists']>; onClose: () => void; onSaved: () => void }) {
+function AddEntry({ book, lists, photoTypes, onClose, onSaved, onListsChanged }: { onListsChanged: () => void; photoTypes: string[]; book: Book; lists: NonNullable<Data['lists']>; onClose: () => void; onSaved: () => void }) {
   const [type, setType] = useState<(typeof TYPES)[number]['type']>('PROJECT_EXPENSE');
   const [date, setDate] = useState(ymd(new Date()));
   const [fixedId, setFixedId] = useState(() => getFixedClient(book.id));
@@ -226,11 +233,14 @@ function AddEntry({ book, lists, photoTypes, onClose, onSaved }: { photoTypes: s
   const [mode, setMode] = useState('Cash');
   const [desc, setDesc] = useState('');
   const [photo, setPhoto] = useState<{ uri: string; name: string; type: string } | null>(null);
-  const [picker, setPicker] = useState<'client' | 'payee' | null>(null);
+  const [picker, setPicker] = useState<'client' | 'payee' | 'new' | null>(null);
+  const [newName, setNewName] = useState('');
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
   const t = TYPES.find((x) => x.type === type)!;
   const mic = useDictation(desc, setDesc, setErr);
+  const typedVendor = type === 'VENDOR_PAYMENT' && !lists.vendors;
+  const newKind = !lists.vendors ? null : type === 'CONTRACTOR_PAYMENT' ? 'contractor' : type === 'VENDOR_PAYMENT' ? 'vendor' : null;
   const needPhoto = photoTypes.includes(type);
   const yesterday = ymd(new Date(Date.now() - 86400000));
 
@@ -262,7 +272,8 @@ function AddEntry({ book, lists, photoTypes, onClose, onSaved }: { photoTypes: s
 
   const payeeOptions = type === 'PROJECT_EXPENSE' ? lists.heads.map((h) => ({ id: h, name: h }))
     : type === 'CONTRACTOR_PAYMENT' ? lists.contractors.map((h) => ({ id: h, name: h }))
-    : type === 'CASH_TRANSFER' ? lists.supervisors : [];
+    : type === 'VENDOR_PAYMENT' ? (lists.vendors || []).map((h) => ({ id: h, name: h }))
+    : lists.supervisors;
 
   // Sent as it is: the location stamp would cover the amount on a receipt or UPI screenshot.
   const addPhoto = async () => {
@@ -282,7 +293,7 @@ function AddEntry({ book, lists, photoTypes, onClose, onSaved }: { photoTypes: s
   const save = async () => {
     setErr('');
     const amt = parseFloat(amount.replace(/,/g, ''));
-    const payeeVal = type === 'VENDOR_PAYMENT' ? vendor.trim() : payee?.id || '';
+    const payeeVal = typedVendor ? vendor.trim() : payee?.id || '';
     if (!(amt > 0)) return setErr('Enter the amount.');
     if (!payeeVal) return setErr(`Choose ${t.payee.toLowerCase()}.`);
     if (type !== 'CASH_TRANSFER' && !client) return setErr('Choose the client / site.');
@@ -347,7 +358,7 @@ function AddEntry({ book, lists, photoTypes, onClose, onSaved }: { photoTypes: s
             )}
 
             <Text style={st.label}>{t.payee.toUpperCase()}</Text>
-            {type === 'VENDOR_PAYMENT' ? (
+            {typedVendor ? (
               <View onLayout={place('vendor')}>
                 <TextInput {...focus('vendor')} value={vendor} onChangeText={setVendor} placeholder="Vendor / shop name" placeholderTextColor="#9A948A" style={st.input} />
               </View>
@@ -401,7 +412,7 @@ function AddEntry({ book, lists, photoTypes, onClose, onSaved }: { photoTypes: s
               </View>
               <TextInput {...focus('desc')} editable={!mic.lang} value={desc} onChangeText={setDesc} placeholder="What was it for? (e.g. Rapido to Sector 50 site)" placeholderTextColor="#9A948A" multiline style={[st.input, { height: 80, textAlignVertical: 'top' }]} />
             </View>
-            <Muted>Goes to Admin for approval. It counts in your balance once approved.</Muted>
+            <Muted>{lists.vendors ? 'Goes to Admin for approval. Your balance changes as soon as you save.' : 'Goes to Admin for approval. It counts in your balance once approved.'}</Muted>
           </ScrollView>
           <ErrorBox text={err} />
           <View style={{ flexDirection: 'row', gap: 8, paddingTop: 10 }}>
@@ -410,8 +421,23 @@ function AddEntry({ book, lists, photoTypes, onClose, onSaved }: { photoTypes: s
           </View>
         </View>
       </KeyboardAvoidingView>
-      {picker && (
+      {picker === 'new' && newKind && (
+        <NewPayee
+          kind={newKind}
+          initial={newName}
+          onClose={() => setPicker('payee')}
+          onAdded={(name) => {
+            setPayee({ id: name, name });
+            setPicker(null);
+            onListsChanged();
+          }}
+        />
+      )}
+      {(picker === 'client' || picker === 'payee') && (
         <SearchPicker
+          key={picker}
+          newLabel={picker === 'payee' && newKind ? `+ New ${newKind}` : undefined}
+          onNew={(q) => { setNewName(q); setPicker('new'); }}
           title={picker === 'client' ? 'Client / site' : t.payee}
           options={picker === 'client' ? lists.clients : payeeOptions}
           onPick={(o) => {
@@ -426,7 +452,58 @@ function AddEntry({ book, lists, photoTypes, onClose, onSaved }: { photoTypes: s
   );
 }
 
-export function SearchPicker({ title, options, onPick, onClose, allowTyped }: { allowTyped?: boolean; title: string; options: { id: string; name: string }[]; onPick: (o: { id: string; name: string }) => void; onClose: () => void }) {
+/** Adds a contractor / vendor to the master list on the website. Full name in capitals and mobile number are both needed. */
+function NewPayee({ kind, initial, onClose, onAdded }: { kind: 'contractor' | 'vendor'; initial: string; onClose: () => void; onAdded: (name: string) => void }) {
+  const [name, setName] = useState(initial.toUpperCase());
+  const [mobile, setMobile] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+  const add = async () => {
+    const n = name.trim().replace(/\s+/g, ' ');
+    if (!n) return setErr('Write the full name.');
+    if (kind === 'contractor' && !n.includes(' ')) return setErr("Write the contractor's full name (first name and surname).");
+    if (!/^[6-9]\d{9}$/.test(mobile)) return setErr('Enter a correct 10-digit mobile number.');
+    setErr('');
+    setBusy(true);
+    try {
+      const r = await post<{ name: string }>('/api/m/cashbook/payee', { kind, name: n, mobile });
+      onAdded(r.name);
+    } catch (e: any) {
+      setErr(e.message);
+      setBusy(false);
+    }
+  };
+  return (
+    <Modal visible transparent animationType="fade" onRequestClose={onClose}>
+      <KeyboardAvoidingView behavior="padding" style={st.overlay}>
+        <View style={[st.sheet, { gap: 10 }]}>
+          <H>New {kind}</H>
+          <Text style={st.label}>FULL NAME (CAPITAL LETTERS) *</Text>
+          <TextInput value={name} onChangeText={(v) => setName(v.toUpperCase())} autoFocus autoCapitalize="characters" autoCorrect={false} maxLength={150} placeholder={kind === 'contractor' ? 'e.g. RAMESH KUMAR' : 'e.g. SHARMA HARDWARE'} placeholderTextColor="#9A948A" style={st.input} />
+          <Text style={st.label}>MOBILE NUMBER *</Text>
+          <TextInput
+            value={mobile}
+            onChangeText={(v) => {
+              const d = v.replace(/\D/g, '');
+              setMobile(d.length > 10 ? d.replace(/^(91|0)(?=\d{10})/, '').slice(0, 10) : d);
+            }}
+            keyboardType="phone-pad"
+            placeholder="10-digit number"
+            placeholderTextColor="#9A948A"
+            style={st.input}
+          />
+          <ErrorBox text={err} />
+          <View style={{ flexDirection: 'row', gap: 8 }}>
+            <Btn label="Back" kind="ghost" onPress={onClose} style={{ flex: 1 }} />
+            <Btn label={`Add ${kind}`} kind="gold" busy={busy} onPress={add} style={{ flex: 2 }} />
+          </View>
+        </View>
+      </KeyboardAvoidingView>
+    </Modal>
+  );
+}
+
+export function SearchPicker({ title, options, onPick, onClose, allowTyped, newLabel, onNew }: { newLabel?: string; onNew?: (q: string) => void; allowTyped?: boolean; title: string; options: { id: string; name: string }[]; onPick: (o: { id: string; name: string }) => void; onClose: () => void }) {
   const [q, setQ] = useState('');
   const shown = useMemo(() => {
     const s = q.trim().toLowerCase();
@@ -443,11 +520,16 @@ export function SearchPicker({ title, options, onPick, onClose, allowTyped }: { 
               <Text style={[st.optionText, { color: C.gold, fontWeight: '800' }]}>{q.trim() ? `Use “${q.trim()}”` : 'None'}</Text>
             </Pressable>
           )}
+          {!!newLabel && (
+            <Pressable onPress={() => onNew?.(q.trim())} style={st.option}>
+              <Text style={[st.optionText, { color: C.gold, fontWeight: '800' }]}>{newLabel}{q.trim() ? ` “${q.trim().toUpperCase()}”` : ''}</Text>
+            </Pressable>
+          )}
           <FlatList
             data={shown}
             keyExtractor={(o) => o.id}
             keyboardShouldPersistTaps="handled"
-            ListEmptyComponent={allowTyped ? undefined : <Muted style={{ textAlign: 'center', marginTop: 20 }}>Nothing found. Ask Admin to add it on the website.</Muted>}
+            ListEmptyComponent={allowTyped ? undefined : <Muted style={{ textAlign: 'center', marginTop: 20 }}>{newLabel ? `Name not found. Tap “${newLabel}” above to add it.` : 'Nothing found. Ask Admin to add it on the website.'}</Muted>}
             renderItem={({ item }) => (
               <Pressable onPress={() => onPick(item)} style={st.option}>
                 <Text style={st.optionText}>{item.name}</Text>
