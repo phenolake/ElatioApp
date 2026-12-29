@@ -102,7 +102,7 @@ export type User = {
 
 export type Attendance = { id: number; time_in: string; time_out: string; status: string; late_by: string; overtime: string } | null;
 export type PhotoFlags = { id: number | null; photo: boolean; video: boolean; subah: boolean; hisab: boolean; site_enter: boolean; site_exit: boolean };
-export type TrackRow = { id: number; place: string; entry: string; exit: string; description: string; type: string; from: string; to: string; km: number | null };
+export type TrackRow = { id: number; place: string; entry: string; exit: string; description: string; type: string; from: string; to: string; km: number | null; /** Photo ids, open with /api/m/file/<id> */ arrive_photo?: number | null; leave_photo?: number | null };
 export type Me = {
   user: User;
   today: string;
