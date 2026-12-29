@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Alert, FlatList, Image, Linking, Modal, Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Alert, FlatList, Image, KeyboardAvoidingView, Linking, Modal, Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { BASE, get, post, Task, User } from '../api';
 import { dmy, pickDate } from '../dates';
 import { chooseSource, pickMedia, prepareMedia, uploadReady } from '../media';
@@ -351,7 +351,7 @@ export default function Tasks({ team = false }: { team?: boolean }) {
       )}
 
       <Modal visible={!!extTask} transparent animationType="fade" onRequestClose={() => setExtTask(null)}>
-        <View style={st.overlay}>
+        <KeyboardAvoidingView behavior="padding" style={st.overlay}>
           <View style={st.sheet}>
             <H>Ask for more time</H>
             <Muted>{extTask?.name}</Muted>
@@ -362,7 +362,7 @@ export default function Tasks({ team = false }: { team?: boolean }) {
               <Btn label="Send to Head" kind="gold" busy={busyId === extTask?.id} disabled={reason.trim().length < 5} onPress={sendExt} style={{ flex: 1 }} />
             </View>
           </View>
-        </View>
+        </KeyboardAvoidingView>
       </Modal>
 
       <Modal visible={!!reviewTask} transparent animationType="fade" onRequestClose={() => setReviewTask(null)}>

@@ -1,8 +1,9 @@
 // Supervisor Payment (cash book) for the Operations team.
 // Same tblPayments as the website's Supervisor Payment dashboard. New entries are Pending until Admin approves them.
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Alert, FlatList, Modal, Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Alert, FlatList, KeyboardAvoidingView, type LayoutChangeEvent, Modal, Pressable, RefreshControl, ScrollView, type ScrollViewInstance, StyleSheet, Text, TextInput, View } from 'react-native';
 import { del, get, post } from '../api';
+import { getFixedClient, setFixedClient } from '../fixedClient';
 import { Btn, C, Card, ErrorBox, fmtDate, H, Loading, Muted, Pill } from '../ui';
 
 type Book = { id: string; name: string };
@@ -21,7 +22,7 @@ const TYPES = [
   { type: 'VENDOR_PAYMENT', label: 'Vendor Payment', payee: 'Vendor name' },
   { type: 'CASH_TRANSFER', label: 'Transfer to supervisor', payee: 'Given to' },
 ] as const;
-const MODES = ['Cash', 'UPI', 'Bank Transfer', 'Cheque'];
+const MODES = ['Cash', 'UPI'];
 
 export const rupees = (n: number) => '₹' + (Math.round(n * 100) / 100).toLocaleString('en-IN', { minimumFractionDigits: 0, maximumFractionDigits: 2 });
 
@@ -197,7 +198,9 @@ export default function Cashbook() {
 function AddEntry({ book, lists, onClose, onSaved }: { book: Book; lists: NonNullable<Data['lists']>; onClose: () => void; onSaved: () => void }) {
   const [type, setType] = useState<(typeof TYPES)[number]['type']>('PROJECT_EXPENSE');
   const [date, setDate] = useState(ymd(new Date()));
-  const [client, setClient] = useState<{ id: string; name: string } | null>(null);
+  const [fixedId, setFixedId] = useState(() => getFixedClient(book.id));
+  const fixed = lists.clients.find((c) => c.id === fixedId) || null;
+  const [client, setClient] = useState<{ id: string; name: string } | null>(fixed);
   const [payee, setPayee] = useState<{ id: string; name: string } | null>(null);
   const [vendor, setVendor] = useState('');
   const [amount, setAmount] = useState('');
@@ -208,6 +211,32 @@ function AddEntry({ book, lists, onClose, onSaved }: { book: Book; lists: NonNul
   const [err, setErr] = useState('');
   const t = TYPES.find((x) => x.type === type)!;
   const yesterday = ymd(new Date(Date.now() - 86400000));
+
+  // Keep the field being typed in above the keypad: scroll to it on focus, and again when the keypad shrinks the form.
+  const scroll = useRef<ScrollViewInstance>(null);
+  const fieldY = useRef<Record<string, number>>({});
+  const focused = useRef('');
+  const reveal = () => {
+    if (focused.current) scroll.current?.scrollTo({ y: Math.max(0, (fieldY.current[focused.current] ?? 0) - 8), animated: true });
+  };
+  const place = (key: string) => (e: LayoutChangeEvent) => {
+    fieldY.current[key] = e.nativeEvent.layout.y;
+  };
+  const focus = (key: string) => ({
+    onFocus: () => { focused.current = key; reveal(); },
+    onBlur: () => { if (focused.current === key) focused.current = ''; },
+  });
+
+  const isFixed = !!client && client.id === fixedId;
+  const toggleFixed = () => {
+    const id = isFixed || !client ? '' : client.id;
+    try {
+      setFixedClient(book.id, id);
+      setFixedId(id);
+    } catch {
+      setErr('Could not save the fixed client on this phone.');
+    }
+  };
 
   const payeeOptions = type === 'PROJECT_EXPENSE' ? lists.heads.map((h) => ({ id: h, name: h }))
     : type === 'CONTRACTOR_PAYMENT' ? lists.contractors.map((h) => ({ id: h, name: h }))
@@ -223,7 +252,7 @@ function AddEntry({ book, lists, onClose, onSaved }: { book: Book; lists: NonNul
     if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return setErr('Enter the date as YYYY-MM-DD.');
     setBusy(true);
     try {
-      await post('/api/m/cashbook', { book: book.id, type, date, payee: payeeVal, client_id: client?.id || '', amount: amt, mode, description: desc.trim() });
+      await post('/api/m/cashbook', { book: book.id, type, date, payee: payeeVal, client_id: type === 'CASH_TRANSFER' ? '' : client?.id || '', amount: amt, mode, description: desc.trim() });
       onSaved();
     } catch (e: any) {
       setErr(e.message);
@@ -234,10 +263,10 @@ function AddEntry({ book, lists, onClose, onSaved }: { book: Book; lists: NonNul
 
   return (
     <Modal visible transparent animationType="slide" onRequestClose={onClose}>
-      <View style={st.overlay}>
+      <KeyboardAvoidingView behavior="padding" style={st.overlay}>
         <View style={st.sheet}>
-          <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ gap: 10, paddingBottom: 10 }}>
-            <H>Add expense · {book.name}</H>
+          <H>Add expense · {book.name}</H>
+          <ScrollView ref={scroll} onLayout={reveal} keyboardShouldPersistTaps="handled" contentContainerStyle={{ gap: 10, paddingBottom: 10 }}>
             <Text style={st.label}>TYPE</Text>
             <View style={st.wrap}>
               {TYPES.map((x) => (
@@ -248,14 +277,14 @@ function AddEntry({ book, lists, onClose, onSaved }: { book: Book; lists: NonNul
             </View>
 
             <Text style={st.label}>DATE</Text>
-            <View style={[st.wrap, { alignItems: 'center' }]}>
+            <View onLayout={place('date')} style={[st.wrap, { alignItems: 'center' }]}>
               <Pressable onPress={() => setDate(ymd(new Date()))} style={[st.chip, date === ymd(new Date()) && st.chipOn]}>
                 <Text style={[st.chipText, date === ymd(new Date()) && { color: '#fff' }]}>Today</Text>
               </Pressable>
               <Pressable onPress={() => setDate(yesterday)} style={[st.chip, date === yesterday && st.chipOn]}>
                 <Text style={[st.chipText, date === yesterday && { color: '#fff' }]}>Yesterday</Text>
               </Pressable>
-              <TextInput value={date} onChangeText={setDate} placeholder="YYYY-MM-DD" placeholderTextColor="#9A948A" style={[st.input, { flex: 1, minWidth: 120, marginBottom: 0 }]} keyboardType="numbers-and-punctuation" />
+              <TextInput {...focus('date')} value={date} onChangeText={setDate} placeholder="YYYY-MM-DD" placeholderTextColor="#9A948A" style={[st.input, { flex: 1, minWidth: 120, marginBottom: 0 }]} keyboardType="numbers-and-punctuation" />
             </View>
 
             {type !== 'CASH_TRANSFER' && (
@@ -265,12 +294,23 @@ function AddEntry({ book, lists, onClose, onSaved }: { book: Book; lists: NonNul
                   <Text style={[st.selectText, !client && { color: '#9A948A' }]}>{client?.name || 'Choose client / site'}</Text>
                   <Text style={st.caret}>▾</Text>
                 </Pressable>
+                {!!client && (
+                  <Pressable onPress={toggleFixed} hitSlop={6} accessibilityRole="checkbox" accessibilityState={{ checked: isFixed }} style={st.fix}>
+                    <View style={[st.box, isFixed && st.boxOn]}>{isFixed && <Text style={st.tick}>✓</Text>}</View>
+                    <View style={{ flex: 1 }}>
+                      <Text style={st.fixText}>Fix this client for my next entries</Text>
+                      {!!fixed && !isFixed && <Muted style={{ fontSize: 12 }}>Fixed now: {fixed.name}</Muted>}
+                    </View>
+                  </Pressable>
+                )}
               </>
             )}
 
             <Text style={st.label}>{t.payee.toUpperCase()}</Text>
             {type === 'VENDOR_PAYMENT' ? (
-              <TextInput value={vendor} onChangeText={setVendor} placeholder="Vendor / shop name" placeholderTextColor="#9A948A" style={st.input} />
+              <View onLayout={place('vendor')}>
+                <TextInput {...focus('vendor')} value={vendor} onChangeText={setVendor} placeholder="Vendor / shop name" placeholderTextColor="#9A948A" style={st.input} />
+              </View>
             ) : (
               <Pressable onPress={() => setPicker('payee')} style={st.select}>
                 <Text style={[st.selectText, !payee && { color: '#9A948A' }]}>{payee?.name || `Choose ${t.payee.toLowerCase()}`}</Text>
@@ -278,30 +318,36 @@ function AddEntry({ book, lists, onClose, onSaved }: { book: Book; lists: NonNul
               </Pressable>
             )}
 
-            <Text style={st.label}>AMOUNT (₹)</Text>
-            <TextInput value={amount} onChangeText={setAmount} placeholder="0" placeholderTextColor="#9A948A" keyboardType="decimal-pad" style={[st.input, { fontSize: 22, fontWeight: '800' }]} />
-
-            <Text style={st.label}>PAID BY</Text>
-            <View style={st.wrap}>
-              {MODES.map((m) => (
-                <Pressable key={m} onPress={() => setMode(m)} style={[st.chip, mode === m && st.chipOn]}>
-                  <Text style={[st.chipText, mode === m && { color: '#fff' }]}>{m === 'Bank Transfer' ? 'Bank' : m}</Text>
-                </Pressable>
-              ))}
+            <View onLayout={place('amount')} style={{ flexDirection: 'row', gap: 12 }}>
+              <View style={{ flex: 1, gap: 10 }}>
+                <Text style={st.label}>AMOUNT (₹)</Text>
+                <TextInput {...focus('amount')} value={amount} onChangeText={setAmount} placeholder="0" placeholderTextColor="#9A948A" keyboardType="decimal-pad" style={[st.input, { fontSize: 22, fontWeight: '800' }]} />
+              </View>
+              <View style={{ gap: 10 }}>
+                <Text style={st.label}>PAID BY</Text>
+                <View style={{ flex: 1, flexDirection: 'row', alignItems: 'center' }}>
+                  {MODES.map((m) => (
+                    <Pressable key={m} onPress={() => setMode(m)} style={[st.chip, { paddingVertical: 12 }, mode === m && st.chipOn]}>
+                      <Text style={[st.chipText, mode === m && { color: '#fff' }]}>{m}</Text>
+                    </Pressable>
+                  ))}
+                </View>
+              </View>
             </View>
 
-            <Text style={st.label}>DETAILS</Text>
-            <TextInput value={desc} onChangeText={setDesc} placeholder="What was it for? (e.g. Rapido to Sector 50 site)" placeholderTextColor="#9A948A" multiline style={[st.input, { height: 80, textAlignVertical: 'top' }]} />
-
-            <ErrorBox text={err} />
+            <View onLayout={place('desc')} style={{ gap: 10 }}>
+              <Text style={st.label}>DETAILS</Text>
+              <TextInput {...focus('desc')} value={desc} onChangeText={setDesc} placeholder="What was it for? (e.g. Rapido to Sector 50 site)" placeholderTextColor="#9A948A" multiline style={[st.input, { height: 80, textAlignVertical: 'top' }]} />
+            </View>
             <Muted>Goes to Admin for approval. It counts in your balance once approved.</Muted>
-            <View style={{ flexDirection: 'row', gap: 8 }}>
-              <Btn label="Cancel" kind="ghost" onPress={onClose} style={{ flex: 1 }} />
-              <Btn label="Save" kind="gold" busy={busy} onPress={save} style={{ flex: 2 }} />
-            </View>
           </ScrollView>
+          <ErrorBox text={err} />
+          <View style={{ flexDirection: 'row', gap: 8, paddingTop: 10 }}>
+            <Btn label="Cancel" kind="ghost" onPress={onClose} style={{ flex: 1 }} />
+            <Btn label="Save" kind="gold" busy={busy} onPress={save} style={{ flex: 2 }} />
+          </View>
         </View>
-      </View>
+      </KeyboardAvoidingView>
       {picker && (
         <SearchPicker
           title={picker === 'client' ? 'Client / site' : t.payee}
@@ -326,7 +372,7 @@ export function SearchPicker({ title, options, onPick, onClose, allowTyped }: { 
   }, [q, options]);
   return (
     <Modal visible transparent animationType="fade" onRequestClose={onClose}>
-      <View style={st.overlay}>
+      <KeyboardAvoidingView behavior="padding" style={st.overlay}>
         <View style={[st.sheet, { height: '80%' }]}>
           <H>{title}</H>
           <TextInput value={q} onChangeText={setQ} autoFocus placeholder="Search…" placeholderTextColor="#9A948A" style={[st.input, { marginTop: 8 }]} />
@@ -348,7 +394,7 @@ export function SearchPicker({ title, options, onPick, onClose, allowTyped }: { 
           />
           <Btn label="Close" kind="ghost" onPress={onClose} style={{ marginTop: 8 }} />
         </View>
-      </View>
+      </KeyboardAvoidingView>
     </Modal>
   );
 }
@@ -385,6 +431,11 @@ const st = StyleSheet.create({
   input: { borderWidth: 1, borderColor: C.line, borderRadius: 12, padding: 12, fontSize: 15, backgroundColor: '#fff', color: C.ink },
   select: { flexDirection: 'row', alignItems: 'center', borderWidth: 1, borderColor: C.line, borderRadius: 12, padding: 12 },
   selectText: { flex: 1, fontSize: 15, color: C.ink },
+  fix: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 4 },
+  box: { width: 22, height: 22, borderRadius: 6, borderWidth: 2, borderColor: C.gold, alignItems: 'center', justifyContent: 'center' },
+  boxOn: { backgroundColor: C.gold },
+  tick: { color: '#fff', fontSize: 13, lineHeight: 17, fontWeight: '900' },
+  fixText: { fontSize: 14, fontWeight: '700', color: C.ink },
   caret: { fontSize: 16, color: C.ink2 },
   option: { paddingVertical: 14, borderBottomWidth: 1, borderBottomColor: C.line },
   optionText: { fontSize: 15, color: C.ink },
