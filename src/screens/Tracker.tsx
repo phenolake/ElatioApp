@@ -283,23 +283,6 @@ export default function Tracker({ viewUser }: { viewUser?: string }) {
 
         <Card>
           <H>Today · {summary?.visits ?? rows.filter((r) => r.type === 'Work').length} visits · {km} km</H>
-          {!!summary?.boxes?.length && (
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginTop: 10, marginBottom: 12 }} contentContainerStyle={{ gap: 10 }}>
-              {summary.boxes.map((b, i) => (
-                <View key={i} style={st.box}>
-                  <Text style={st.boxTitle} numberOfLines={1}>{b.title === 'Attendance' ? '🕘' : '📍'} {b.title}</Text>
-                  <View style={{ flexDirection: 'row', gap: 6 }}>
-                    {([[b.start_photo, 'Start', b.start], [b.end_photo, 'End', b.end]] as const).map(([id, label, time]) => (
-                      <Pressable key={label} disabled={!id} onPress={() => id && setView({ id, title: `${b.title} · ${label} ${fmtTime(time)}` })}>
-                        {id ? <Image source={{ uri: `${BASE}/api/m/file/${id}` }} style={st.boxPic} /> : <View style={[st.boxPic, st.boxNone]}><Muted>–</Muted></View>}
-                        <Text style={st.boxCap}>{label}{'\n'}{time ? fmtTime(time) : '–'}</Text>
-                      </Pressable>
-                    ))}
-                  </View>
-                </View>
-              ))}
-            </ScrollView>
-          )}
           {rows.map((r) => (
             <View key={r.id} style={st.line}>
               <View style={{ width: 84, gap: 4 }}>
@@ -318,6 +301,16 @@ export default function Tracker({ viewUser }: { viewUser?: string }) {
                     <Text style={st.place}>{summary ? `${kindOf(r.type).icon} ${r.type}${r.place ? ` · ${r.place}` : ''}` : `📍 ${r.place || '-'}`}</Text>
                     {r.mins != null && <Muted>{r.site ? 'Stay ' : ''}{fmtMins(r.mins)}</Muted>}
                     {!!r.description && <Muted>{r.description}</Muted>}
+                    {summary?.boxes?.filter((b) => b.row === r.id).map((b) => (
+                      <View key={b.title} style={st.box}>
+                        {([[b.start_photo, 'Start', b.start], [b.end_photo, 'End', b.end]] as const).map(([id, label, time]) => (
+                          <Pressable key={label} disabled={!id} onPress={() => id && setView({ id, title: `${b.title} · ${label} ${fmtTime(time)}` })}>
+                            {id ? <Image source={{ uri: `${BASE}/api/m/file/${id}` }} style={st.boxPic} /> : <View style={[st.boxPic, st.boxNone]}><Muted>–</Muted></View>}
+                            <Text style={st.boxCap}>{label}{'\n'}{time ? fmtTime(time) : '–'}</Text>
+                          </Pressable>
+                        ))}
+                      </View>
+                    ))}
                     {!summary && (!!r.arrive_photo || !!r.leave_photo) && (
                       <View style={{ flexDirection: 'row', gap: 10, marginTop: 8 }}>
                         {([[r.arrive_photo, 'Reached', r.entry], [r.leave_photo, 'Left', r.exit]] as const).map(([id, label, time]) =>
@@ -423,11 +416,10 @@ const st = StyleSheet.create({
   place: { fontSize: 15, fontWeight: '700', color: C.ink },
   thumb: { width: 84, height: 112, borderRadius: 10, backgroundColor: C.line },
   thumbCap: { fontSize: 11, color: C.ink2, marginTop: 3 },
-  box: { borderWidth: 1, borderColor: C.line, borderRadius: 14, padding: 8, backgroundColor: C.bg },
-  boxTitle: { fontSize: 13, fontWeight: '700', color: C.ink, marginBottom: 6, maxWidth: 150 },
-  boxPic: { width: 72, height: 96, borderRadius: 8, backgroundColor: C.line },
+  box: { flexDirection: 'row', gap: 8, alignSelf: 'flex-start', marginTop: 8, borderWidth: 1, borderColor: C.line, borderRadius: 14, padding: 8, backgroundColor: C.bg },
+  boxPic: { width: 76, height: 102, borderRadius: 8, backgroundColor: C.line },
   boxNone: { alignItems: 'center', justifyContent: 'center', backgroundColor: 'transparent', borderWidth: 1, borderStyle: 'dashed', borderColor: C.ink2 },
-  boxCap: { fontSize: 10.5, color: C.ink2, marginTop: 3, textAlign: 'center', width: 72 },
+  boxCap: { fontSize: 10.5, color: C.ink2, marginTop: 3, textAlign: 'center', width: 76 },
   viewer: { flex: 1, backgroundColor: 'rgba(0,0,0,0.92)', alignItems: 'center', justifyContent: 'center', padding: 12 },
   viewerText: { color: '#fff', fontWeight: '700', fontSize: 14, marginTop: 8, textAlign: 'center' },
   mHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', padding: 16, paddingTop: 48 },

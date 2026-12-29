@@ -104,8 +104,8 @@ export type Attendance = { id: number; time_in: string; time_out: string; status
 export type PhotoFlags = { id: number | null; photo: boolean; video: boolean; subah: boolean; hisab: boolean; site_enter: boolean; site_exit: boolean };
 export type TrackRow = { id: number; place: string; entry: string; exit: string; description: string; type: string; from: string; to: string; km: number | null; /** Photo ids, open with /api/m/file/<id> */ arrive_photo?: number | null; leave_photo?: number | null; /** Minutes (running entries: until now), and why a time is red. From servers with journey: true */ mins?: number | null; start_flag?: string; end_flag?: string; site?: boolean };
 export type DaySummary = { visit: number; travel: number; lunch: number; work: number; total: number | null; check_in: string; check_out: string; sites: { place: string; mins: number }[]; red: number; visits?: number; boxes?: PhotoBox[] };
-/** Start and End photo of one visit (or of the attendance) */
-export type PhotoBox = { title: string; start: string; start_photo: number | null; end: string; end_photo: number | null };
+/** Start and End photo of one visit (or of the attendance). row = the entry that shows them */
+export type PhotoBox = { row: number; title: string; start: string; start_photo: number | null; end: string; end_photo: number | null };
 export type Me = {
   user: User;
   today: string;
