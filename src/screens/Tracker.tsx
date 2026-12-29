@@ -67,6 +67,15 @@ export default function Tracker({ viewUser }: { viewUser?: string }) {
   const running = summary && rows?.length && !rows[rows.length - 1].exit && !summary.check_out ? rows[rows.length - 1] : undefined;
   const since = Math.max(0, Math.floor((now - loadedAt) / 60000));
 
+  // All photos of the day together in one row, in time order
+  const photos = summary && rows
+    ? rows.flatMap((r) =>
+        ([[r.arrive_photo, 'Start', r.entry], [r.leave_photo, 'End', r.exit]] as const).flatMap(([id, label, time]) =>
+          id ? [{ key: `${r.id}${label}`, id, name: `${kindOf(r.type).icon} ${r.place || r.type}`, when: `${label} ${fmtTime(time)}` }] : [],
+        ),
+      )
+    : [];
+
   const openSite = rows ? [...rows].reverse().find((r) => r.type === 'Work' && r.entry && !r.exit) : undefined;
 
   const openPicker = async () => {
@@ -264,7 +273,7 @@ export default function Tracker({ viewUser }: { viewUser?: string }) {
               {KINDS.map((k) => (
                 <Pill key={k.kind} text={`${k.icon} ${k.label} ${fmtMins(summary[k.kind])}`} tone="grey" />
               ))}
-              {summary.red > 0 && <Pill text={`${summary.red} missed`} tone="red" />}
+              {summary.red > 0 && <Pill text={`${summary.red} travel not marked`} tone="red" />}
             </View>
             {summary.sites.map((x) => (
               <View key={x.place} style={st.stay}>
@@ -277,11 +286,22 @@ export default function Tracker({ viewUser }: { viewUser?: string }) {
 
         <Card>
           <H>Today · {rows.filter((r) => (summary ? r.site : r.type === 'Work')).length} visits · {km} km</H>
+          {photos.length > 0 && (
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginTop: 10, marginBottom: 12 }} contentContainerStyle={{ gap: 10 }}>
+              {photos.map((p) => (
+                <Pressable key={p.key} style={{ width: 84 }} onPress={() => setView({ id: p.id, title: `${p.name} · ${p.when}` })}>
+                  <Image source={{ uri: `${BASE}/api/m/file/${p.id}` }} style={st.thumb} />
+                  <Text style={[st.thumbCap, { fontWeight: '700', color: C.ink }]} numberOfLines={1}>{p.name}</Text>
+                  <Text style={[st.thumbCap, { marginTop: 0 }]}>{p.when}</Text>
+                </Pressable>
+              ))}
+            </ScrollView>
+          )}
           {rows.map((r) => (
             <View key={r.id} style={st.line}>
               <View style={{ width: 84, gap: 4 }}>
                 <TimeBox time={fmtTime(r.entry)} flag={r.start_flag} />
-                <TimeBox time={r.exit ? fmtTime(r.exit) : r.end_flag ? '--' : 'now'} flag={r.end_flag} soft />
+                <TimeBox time={r.exit ? fmtTime(r.exit) : !summary || running?.id === r.id ? 'now' : '--'} flag={r.end_flag} soft />
               </View>
               <View style={[st.dot, { backgroundColor: summary ? kindOf(r.type).color : r.type === 'Travel' ? C.amber : C.blue }]} />
               <View style={{ flex: 1 }}>
@@ -295,7 +315,7 @@ export default function Tracker({ viewUser }: { viewUser?: string }) {
                     <Text style={st.place}>{summary ? `${kindOf(r.type).icon} ${r.type}${r.place ? ` · ${r.place}` : ''}` : `📍 ${r.place || '-'}`}</Text>
                     {r.mins != null && <Muted>{r.site ? 'Stay ' : ''}{fmtMins(r.mins)}</Muted>}
                     {!!r.description && <Muted>{r.description}</Muted>}
-                    {(!!r.arrive_photo || !!r.leave_photo) && (
+                    {!summary && (!!r.arrive_photo || !!r.leave_photo) && (
                       <View style={{ flexDirection: 'row', gap: 10, marginTop: 8 }}>
                         {([[r.arrive_photo, 'Reached', r.entry], [r.leave_photo, 'Left', r.exit]] as const).map(([id, label, time]) =>
                           id ? (
