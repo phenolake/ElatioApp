@@ -123,6 +123,12 @@ export function fmtTime(t: string) {
   return `${((h + 11) % 12) + 1}:${String(m).padStart(2, '0')} ${ap}`;
 }
 
+/** 95 -> "1h 35m" */
+export function fmtMins(m?: number | null) {
+  if (m == null) return '-';
+  return m >= 60 ? `${Math.floor(m / 60)}h ${m % 60}m` : `${m}m`;
+}
+
 const s = StyleSheet.create({
   card: { backgroundColor: C.card, borderRadius: 16, padding: 16, borderWidth: 1, borderColor: C.line, marginBottom: 12 },
   btn: { borderRadius: 12, paddingVertical: 12, paddingHorizontal: 16, alignItems: 'center', justifyContent: 'center', minHeight: 46 },

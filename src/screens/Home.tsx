@@ -109,7 +109,7 @@ export default function Home({ go, onLogout }: { go: (r: Route) => void; onLogou
           title="Day Tracker"
           icon="📍"
           onPress={() => go('tracker')}
-          status={me.open_site ? `At ${me.open_site.place} since ${fmtTime(me.open_site.entry)}` : me.tracker_count ? 'Not at a site right now' : 'No site visits yet today'}
+          status={me.open_entry ? `${me.open_entry.type}${me.open_entry.place ? ` · ${me.open_entry.place}` : ''} since ${fmtTime(me.open_entry.entry)}` : me.open_site ? `At ${me.open_site.place} since ${fmtTime(me.open_site.entry)}` : me.tracker_count ? 'Not at a site right now' : 'No site visits yet today'}
           pill={me.open_site ? { t: 'AT SITE', tone: 'blue' } : { t: 'TRAVEL / OFFICE', tone: 'grey' }}
         />
       )}

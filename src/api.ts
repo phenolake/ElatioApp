@@ -102,7 +102,8 @@ export type User = {
 
 export type Attendance = { id: number; time_in: string; time_out: string; status: string; late_by: string; overtime: string } | null;
 export type PhotoFlags = { id: number | null; photo: boolean; video: boolean; subah: boolean; hisab: boolean; site_enter: boolean; site_exit: boolean };
-export type TrackRow = { id: number; place: string; entry: string; exit: string; description: string; type: string; from: string; to: string; km: number | null; /** Photo ids, open with /api/m/file/<id> */ arrive_photo?: number | null; leave_photo?: number | null };
+export type TrackRow = { id: number; place: string; entry: string; exit: string; description: string; type: string; from: string; to: string; km: number | null; /** Photo ids, open with /api/m/file/<id> */ arrive_photo?: number | null; leave_photo?: number | null; /** Minutes (running entries: until now), and why a time is red. From servers with journey: true */ mins?: number | null; start_flag?: string; end_flag?: string; site?: boolean };
+export type DaySummary = { visit: number; travel: number; lunch: number; work: number; total: number | null; check_in: string; check_out: string; sites: { place: string; mins: number }[]; red: number };
 export type Me = {
   user: User;
   today: string;
@@ -111,6 +112,8 @@ export type Me = {
   attendance: Attendance;
   photos: PhotoFlags;
   open_site: TrackRow | null;
+  /** What is running now in the Day Tracker (Visit, Travel, Lunch or Work). Missing on older servers. */
+  open_entry?: TrackRow | null;
   tracker_count: number;
   /** Home-screen buttons admin allows for this person (set in BuyerJourney → Users). Missing on older servers. */
   buttons?: ButtonKey[];

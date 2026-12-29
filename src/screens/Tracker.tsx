@@ -1,10 +1,20 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Alert, FlatList, Image, Modal, Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
-import { BASE, get, post, TrackRow } from '../api';
+import { BASE, DaySummary, get, post, TrackRow } from '../api';
 import { distanceKm, Fix, getFix } from '../gps';
 import { pickMedia, uploadReady } from '../media';
 import { stampCameraPhoto } from '../stamp';
-import { Btn, C, Card, ErrorBox, fmtTime, H, Loading, Muted, Pill } from '../ui';
+import { Btn, C, Card, ErrorBox, fmtMins, fmtTime, H, Loading, Muted, Pill } from '../ui';
+
+type Kind = 'visit' | 'travel' | 'lunch' | 'work';
+type Day = { rows: TrackRow[]; total_km: number; site_photos?: boolean; journey?: boolean; summary?: DaySummary };
+const KINDS: { kind: Kind; label: string; icon: string; color: string }[] = [
+  { kind: 'visit', label: 'Visit', icon: '📍', color: C.blue },
+  { kind: 'travel', label: 'Travel', icon: '🚗', color: C.amber },
+  { kind: 'lunch', label: 'Lunch', icon: '🍽️', color: C.green },
+  { kind: 'work', label: 'Work', icon: '💼', color: C.dark },
+];
+const kindOf = (type: string) => KINDS.find((k) => k.label === type) ?? KINDS[3];
 
 type Place = { name: string; lat: number | null; lng: number | null };
 
@@ -21,23 +31,41 @@ export default function Tracker({ viewUser }: { viewUser?: string }) {
   const [q, setQ] = useState('');
   const [sitePhotos, setSitePhotos] = useState(false); // the server can save Reached / Leave photos
   const [view, setView] = useState<{ id: number; title: string } | null>(null);
+  const [summary, setSummary] = useState<DaySummary | null>(null); // servers with the four buttons
+  const [loadedAt, setLoadedAt] = useState(Date.now());
+  const [now, setNow] = useState(Date.now());
+  const [note, setNote] = useState<string | null>(null); // Work: the small "what are you working on" window
   const readOnly = !!viewUser;
+
+  const show = useCallback((r: Day) => {
+    setRows(r.rows);
+    setKm(r.total_km);
+    setSitePhotos(!!r.site_photos);
+    setSummary(r.journey && r.summary ? r.summary : null);
+    setLoadedAt(Date.now());
+    setNow(Date.now());
+  }, []);
 
   const load = useCallback(async () => {
     setErr('');
     try {
-      const r = await get<{ rows: TrackRow[]; total_km: number; site_photos?: boolean }>('/api/m/tracker' + (viewUser ? `?user=${encodeURIComponent(viewUser)}` : ''));
-      setRows(r.rows);
-      setKm(r.total_km);
-      setSitePhotos(!!r.site_photos);
+      show(await get<Day>('/api/m/tracker' + (viewUser ? `?user=${encodeURIComponent(viewUser)}` : '')));
     } catch (e: any) {
       setErr(e.message);
     }
-  }, [viewUser]);
+  }, [viewUser, show]);
 
   useEffect(() => {
     load();
   }, [load]);
+
+  // The running time on screen moves on without asking the server
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), 20000);
+    return () => clearInterval(t);
+  }, []);
+  const running = summary && rows?.length && !rows[rows.length - 1].exit && !summary.check_out ? rows[rows.length - 1] : undefined;
+  const since = Math.max(0, Math.floor((now - loadedAt) / 60000));
 
   const openSite = rows ? [...rows].reverse().find((r) => r.type === 'Work' && r.entry && !r.exit) : undefined;
 
@@ -83,7 +111,44 @@ export default function Tracker({ viewUser }: { viewUser?: string }) {
     return uploadReady<{ rows: TrackRow[] }>('/api/m/tracker', { uri: s.uri, name: `${action}.jpg`, type: 'image/jpeg', fix: f }, { action, place });
   };
 
+  // One tap ends what is running and starts the next. A photo is taken when reaching a site and when leaving one (not for lunch).
+  const start = async (kind: Kind, place = '', workNote = '') => {
+    setPicker(false);
+    setNote(null);
+    setBusy(kind);
+    setErr('');
+    try {
+      const f = await getFix();
+      const fields = { action: 'start', kind, place, note: workNote };
+      if (kind === 'visit' || (kind !== 'lunch' && running?.site)) {
+        const a = await pickMedia(false, 'camera');
+        if (!a) return;
+        const s = await stampCameraPhoto({ uri: a.uri, width: a.width, height: a.height }, f);
+        if (!s) return;
+        show(await uploadReady<Day>('/api/m/tracker', { uri: s.uri, name: `${kind}.jpg`, type: 'image/jpeg', fix: f }, fields));
+      } else {
+        show(await post<Day>('/api/m/tracker', { ...fields, lat: f.lat, lng: f.lng, accuracy: f.accuracy }));
+      }
+    } catch (e: any) {
+      setErr(e.message);
+    } finally {
+      setBusy('');
+    }
+  };
+
+  const tapKind = (kind: Kind) => {
+    if (kind === 'visit') return openPicker();
+    if (kind === 'work') return setNote('');
+    const ends = running ? `${running.type}${running.place ? ` at ${running.place}` : ''} ends now.` : '';
+    const photo = kind === 'travel' && running?.site ? ' Take a photo of the site before you leave.' : '';
+    Alert.alert(`Start ${kind === 'travel' ? 'Travel' : 'Lunch'}?`, `${ends}${photo} The time cannot be changed later.`.trim(), [
+      { text: 'Cancel', style: 'cancel' },
+      { text: 'Start', onPress: () => start(kind) },
+    ]);
+  };
+
   const arrive = async (place: string) => {
+    if (summary) return start('visit', place);
     setPicker(false);
     setBusy('arrive');
     setErr('');
@@ -127,6 +192,46 @@ export default function Tracker({ viewUser }: { viewUser?: string }) {
     <View style={{ flex: 1, backgroundColor: C.bg }}>
       <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: 40 }} refreshControl={<RefreshControl refreshing={refreshing} onRefresh={async () => { setRefreshing(true); await load(); setRefreshing(false); }} colors={[C.gold]} />}>
         <ErrorBox text={err} />
+        {summary ? (
+          <Card>
+            {running ? (
+              <>
+                <Pill text={`${kindOf(running.type).icon} ${running.type.toUpperCase()}`} tone="blue" />
+                <Text style={st.big}>{running.place || (running.type === 'Travel' ? `From ${running.from}` : running.type)}</Text>
+                <Muted>Since {fmtTime(running.entry)} · {fmtMins((running.mins ?? 0) + since)}</Muted>
+              </>
+            ) : (
+              <>
+                <Pill text={summary.check_out ? 'DAY ENDED' : summary.check_in ? 'NOTHING RUNNING' : 'NOT CHECKED IN'} tone="grey" />
+                <Text style={st.big}>{summary.check_out ? `Checked out at ${fmtTime(summary.check_out)}` : summary.check_in ? 'What are you doing now?' : 'Check in first'}</Text>
+                {!summary.check_in && <Muted>Your day starts from the check in in Daily Attendance.</Muted>}
+              </>
+            )}
+            {!readOnly && !!summary.check_in && !summary.check_out && (
+              <>
+                <View style={st.grid}>
+                  {KINDS.map((k) => {
+                    const on = running?.type === k.label;
+                    const off = !!busy || (on && k.kind !== 'visit');
+                    return (
+                      <Pressable
+                        key={k.kind}
+                        disabled={off}
+                        onPress={() => tapKind(k.kind)}
+                        style={({ pressed }) => [st.kind, { backgroundColor: k.color, opacity: off && !on ? 0.5 : pressed ? 0.8 : 1 }, on && st.kindOn]}
+                      >
+                        <Text style={{ fontSize: 24 }}>{k.icon}</Text>
+                        <Text style={st.kindText}>{busy === k.kind || (busy === 'pick' && k.kind === 'visit') ? 'Wait…' : k.label}</Text>
+                        {on && <Text style={st.kindNow}>Running</Text>}
+                      </Pressable>
+                    );
+                  })}
+                </View>
+                <Muted style={{ textAlign: 'center', fontSize: 12, marginTop: 10 }}>One tap ends the last entry and starts the new one. Your day ends when you check out in Daily Attendance.</Muted>
+              </>
+            )}
+          </Card>
+        ) : (
         <Card>
           {openSite ? (
             <>
@@ -150,26 +255,45 @@ export default function Tracker({ viewUser }: { viewUser?: string }) {
             </View>
           )}
         </Card>
+        )}
+
+        {!!summary && !!summary.check_in && (
+          <Card>
+            <H>{fmtTime(summary.check_in)} – {summary.check_out ? fmtTime(summary.check_out) : 'now'} · {fmtMins(summary.total)}</H>
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 8 }}>
+              {KINDS.map((k) => (
+                <Pill key={k.kind} text={`${k.icon} ${k.label} ${fmtMins(summary[k.kind])}`} tone="grey" />
+              ))}
+              {summary.red > 0 && <Pill text={`${summary.red} missed`} tone="red" />}
+            </View>
+            {summary.sites.map((x) => (
+              <View key={x.place} style={st.stay}>
+                <Text style={[st.place, { flex: 1 }]}>{x.place}</Text>
+                <Text style={st.place}>Stay {fmtMins(x.mins)}</Text>
+              </View>
+            ))}
+          </Card>
+        )}
 
         <Card>
-          <H>Today · {rows.filter((r) => r.type === 'Work').length} visits · {km} km</H>
+          <H>Today · {rows.filter((r) => (summary ? r.site : r.type === 'Work')).length} visits · {km} km</H>
           {rows.map((r) => (
             <View key={r.id} style={st.line}>
-              <Text style={st.time}>
-                {fmtTime(r.entry)}
-                {'\n'}
-                <Text style={{ color: C.ink2 }}>{r.exit ? fmtTime(r.exit) : 'now'}</Text>
-              </Text>
-              <View style={[st.dot, { backgroundColor: r.type === 'Travel' ? C.amber : C.blue }]} />
+              <View style={{ width: 84, gap: 4 }}>
+                <TimeBox time={fmtTime(r.entry)} flag={r.start_flag} />
+                <TimeBox time={r.exit ? fmtTime(r.exit) : r.end_flag ? '--' : 'now'} flag={r.end_flag} soft />
+              </View>
+              <View style={[st.dot, { backgroundColor: summary ? kindOf(r.type).color : r.type === 'Travel' ? C.amber : C.blue }]} />
               <View style={{ flex: 1 }}>
                 {r.type === 'Travel' ? (
                   <>
-                    <Text style={st.place}>🚗 {r.from} → {r.to}</Text>
-                    <Muted>{r.km != null ? `${r.km} km` : 'Distance not known'}{/approx/i.test(r.description) ? ' (approx.)' : ''}</Muted>
+                    <Text style={st.place}>🚗 {r.from} → {r.to || '…'}</Text>
+                    <Muted>{r.km != null ? `${r.km} km` : r.exit ? 'Distance not known' : 'On the way'}{/approx/i.test(r.description) ? ' (approx.)' : ''}{r.mins != null ? ` · ${fmtMins(r.mins)}` : ''}</Muted>
                   </>
                 ) : (
                   <>
-                    <Text style={st.place}>📍 {r.place || '-'}</Text>
+                    <Text style={st.place}>{summary ? `${kindOf(r.type).icon} ${r.type}${r.place ? ` · ${r.place}` : ''}` : `📍 ${r.place || '-'}`}</Text>
+                    {r.mins != null && <Muted>{r.site ? 'Stay ' : ''}{fmtMins(r.mins)}</Muted>}
                     {!!r.description && <Muted>{r.description}</Muted>}
                     {(!!r.arrive_photo || !!r.leave_photo) && (
                       <View style={{ flexDirection: 'row', gap: 10, marginTop: 8 }}>
@@ -198,6 +322,23 @@ export default function Tracker({ viewUser }: { viewUser?: string }) {
           <Text style={st.viewerText}>{view?.title}</Text>
           <Text style={[st.viewerText, { fontWeight: '400', fontSize: 12 }]}>Tap to close</Text>
         </Pressable>
+      </Modal>
+
+      <Modal visible={note !== null} transparent animationType="fade" onRequestClose={() => setNote(null)}>
+        <View style={st.noteBack}>
+          <View style={st.noteBox}>
+            <Text style={st.mTitle}>Start Work?</Text>
+            <Muted style={{ marginTop: 4 }}>
+              {running ? `${running.type}${running.place ? ` at ${running.place}` : ''} ends now. ` : ''}
+              {running?.site ? 'Take a photo of the site before you leave. ' : ''}The time cannot be changed later.
+            </Muted>
+            <TextInput value={note ?? ''} onChangeText={setNote} placeholder="What are you working on? (optional)" placeholderTextColor="#9A948A" style={[st.search, { marginHorizontal: 0, marginTop: 12 }]} maxLength={250} />
+            <View style={{ flexDirection: 'row', gap: 10 }}>
+              <Btn label="Cancel" kind="ghost" style={{ flex: 1 }} onPress={() => setNote(null)} />
+              <Btn label="Start" style={{ flex: 1 }} onPress={() => start('work', '', (note ?? '').trim())} />
+            </View>
+          </View>
+        </View>
       </Modal>
 
       <Modal visible={picker} animationType="slide" onRequestClose={() => setPicker(false)}>
@@ -231,10 +372,30 @@ export default function Tracker({ viewUser }: { viewUser?: string }) {
   );
 }
 
+/** A time of the day. On red with the reason when it was missed. */
+function TimeBox({ time, flag, soft }: { time: string; flag?: string; soft?: boolean }) {
+  return (
+    <View style={flag ? st.red : undefined}>
+      <Text style={[st.time, soft && { color: C.ink2 }, !!flag && { color: '#fff' }]}>{time}</Text>
+      {!!flag && <Text style={st.redText}>{flag}</Text>}
+    </View>
+  );
+}
+
 const st = StyleSheet.create({
+  grid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, marginTop: 14 },
+  kind: { flexGrow: 1, flexBasis: '45%', borderRadius: 16, paddingVertical: 14, alignItems: 'center', minHeight: 84, justifyContent: 'center', borderWidth: 3, borderColor: 'transparent' },
+  kindOn: { borderColor: C.gold },
+  kindText: { color: '#fff', fontWeight: '800', fontSize: 16, marginTop: 2 },
+  kindNow: { color: '#fff', fontSize: 11, fontWeight: '700' },
+  stay: { flexDirection: 'row', gap: 10, paddingTop: 10, marginTop: 10, borderTopWidth: 1, borderTopColor: C.line },
+  red: { backgroundColor: C.red, borderRadius: 6, paddingHorizontal: 6, paddingVertical: 3 },
+  redText: { color: '#fff', fontSize: 10, fontWeight: '700', lineHeight: 13 },
+  noteBack: { flex: 1, backgroundColor: 'rgba(0,0,0,0.5)', justifyContent: 'center', padding: 24 },
+  noteBox: { backgroundColor: C.bg, borderRadius: 16, padding: 18 },
   big: { fontSize: 22, fontWeight: '800', color: C.ink, marginTop: 8 },
   line: { flexDirection: 'row', alignItems: 'flex-start', gap: 10, paddingVertical: 10, borderTopWidth: 1, borderTopColor: C.line },
-  time: { width: 70, fontSize: 12, fontWeight: '700', color: C.ink, lineHeight: 18 },
+  time: { fontSize: 12, fontWeight: '700', color: C.ink, lineHeight: 18 },
   dot: { width: 10, height: 10, borderRadius: 5, marginTop: 4 },
   place: { fontSize: 15, fontWeight: '700', color: C.ink },
   thumb: { width: 84, height: 112, borderRadius: 10, backgroundColor: C.line },
