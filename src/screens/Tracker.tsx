@@ -189,7 +189,11 @@ export default function Tracker({ viewUser }: { viewUser?: string }) {
       <View style={st.box}>
         {([[b.start_photo, 'Start', b.start], [b.end_photo, 'End', b.end]] as const).map(([id, label, time]) => (
           <Pressable key={label} disabled={!id} onPress={() => id && setView({ id, title: `${r.type === 'Travel' ? 'Travel' : b.title} · ${label} ${fmtTime(time)}` })}>
-            {id ? <Image source={{ uri: `${BASE}/api/m/file/${id}` }} style={st.boxPic} /> : <View style={[st.boxPic, st.boxNone]}><Muted>–</Muted></View>}
+            {id ? <Image source={{ uri: `${BASE}/api/m/file/${id}` }} style={st.boxPic} /> : label === 'End' && b.end_missing ? (
+              <View style={[st.boxPic, st.boxNone, { backgroundColor: C.red, borderColor: C.red }]}><Text style={{ color: '#fff', fontWeight: '700', fontSize: 12 }}>Missing</Text></View>
+            ) : (
+              <View style={[st.boxPic, st.boxNone]}><Muted>–</Muted></View>
+            )}
             <Text style={st.boxCap}>{label}{'\n'}{time ? fmtTime(time) : '–'}</Text>
           </Pressable>
         ))}
