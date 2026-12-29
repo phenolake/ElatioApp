@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Alert, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { expo } from '../../app.json';
 import { ButtonKey, get, Me, post, Task } from '../api';
 import { C, ErrorBox, fmtDate, fmtTime, Loading, Pill } from '../ui';
 
@@ -75,9 +76,12 @@ export default function Home({ go, onLogout }: { go: (r: Route) => void; onLogou
           <Text style={st.hello}>Hello, {name}</Text>
           <Text style={st.date}>{fmtDate(me.today)} · {me.user.role}</Text>
         </View>
-        <Pressable onPress={logout} hitSlop={10}>
-          <Text style={st.logout}>Log out</Text>
-        </Pressable>
+        <View style={{ alignItems: 'flex-end' }}>
+          <Pressable onPress={logout} hitSlop={10}>
+            <Text style={st.logout}>Log out</Text>
+          </Pressable>
+          <Text style={st.version}>v{expo.version}</Text>
+        </View>
       </View>
       <ErrorBox text={err} onRetry={load} />
       {!buttons.length && <Text style={st.status}>No buttons are switched on for you yet. Ask the admin to turn them on in BuyerJourney.</Text>}
@@ -157,6 +161,7 @@ function Tile({ title, icon, status, pill, onPress }: { title: string; icon: str
 
 const st = StyleSheet.create({
   top: { flexDirection: 'row', alignItems: 'center', marginBottom: 16 },
+  version: { fontSize: 12, color: C.ink2, marginTop: 4 },
   hello: { fontSize: 24, fontWeight: '800', color: C.ink },
   date: { fontSize: 13, color: C.ink2, marginTop: 2 },
   logout: { color: C.red, fontWeight: '700', fontSize: 14 },
