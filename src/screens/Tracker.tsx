@@ -111,13 +111,7 @@ export default function Tracker({ viewUser }: { viewUser?: string }) {
     return uploadReady<{ rows: TrackRow[] }>('/api/m/tracker', { uri: s.uri, name: `${action}.jpg`, type: 'image/jpeg', fix: f }, { action, place });
   };
 
-  // Back from lunch to the same site: the visit goes on, so no new photo
-  const backFromLunch = (place: string) => {
-    const before = running?.type === 'Lunch' && rows ? rows[rows.length - 2] : undefined;
-    return !!before?.site && before.place.trim().toLowerCase() === place.trim().toLowerCase();
-  };
-
-  // One tap ends what is running and starts the next. A photo is taken when reaching a site and when leaving one (not for lunch).
+  // One tap ends what is running and starts the next. Its photo is the End photo of the last entry and the Start photo of the new one.
   const start = async (kind: Kind, place = '', workNote = '') => {
     setPicker(false);
     setNote(null);
@@ -126,15 +120,11 @@ export default function Tracker({ viewUser }: { viewUser?: string }) {
     try {
       const f = await getFix();
       const fields = { action: 'start', kind, place, note: workNote };
-      if ((kind === 'visit' && !backFromLunch(place)) || (kind !== 'lunch' && running?.site)) {
-        const a = await pickMedia(false, 'camera');
-        if (!a) return;
-        const s = await stampCameraPhoto({ uri: a.uri, width: a.width, height: a.height }, f);
-        if (!s) return;
-        show(await uploadReady<Day>('/api/m/tracker', { uri: s.uri, name: `${kind}.jpg`, type: 'image/jpeg', fix: f }, fields));
-      } else {
-        show(await post<Day>('/api/m/tracker', { ...fields, lat: f.lat, lng: f.lng, accuracy: f.accuracy }));
-      }
+      const a = await pickMedia(false, 'camera');
+      if (!a) return;
+      const s = await stampCameraPhoto({ uri: a.uri, width: a.width, height: a.height }, f);
+      if (!s) return;
+      show(await uploadReady<Day>('/api/m/tracker', { uri: s.uri, name: `${kind}.jpg`, type: 'image/jpeg', fix: f }, fields));
     } catch (e: any) {
       setErr(e.message);
     } finally {
@@ -146,8 +136,7 @@ export default function Tracker({ viewUser }: { viewUser?: string }) {
     if (kind === 'visit') return openPicker();
     if (kind === 'work') return setNote('');
     const ends = running ? `${running.type}${running.place ? ` at ${running.place}` : ''} ends now.` : '';
-    const photo = kind === 'travel' && running?.site ? ' Take a photo of the site before you leave.' : '';
-    Alert.alert(`Start ${kind === 'travel' ? 'Travel' : 'Lunch'}?`, `${ends}${photo} The time cannot be changed later.`.trim(), [
+    Alert.alert(`Start ${kind === 'travel' ? 'Travel' : 'Lunch'}?`, `${ends} Take a photo now. The time cannot be changed later.`.trim(), [
       { text: 'Cancel', style: 'cancel' },
       { text: 'Start', onPress: () => start(kind) },
     ]);
@@ -192,6 +181,22 @@ export default function Tracker({ viewUser }: { viewUser?: string }) {
       },
     ]);
 
+  // Start and End photo of one entry, side by side
+  const photoBox = (r: TrackRow) => {
+    const b = summary?.boxes?.find((x) => x.row === r.id);
+    if (!b) return null;
+    return (
+      <View style={st.box}>
+        {([[b.start_photo, 'Start', b.start], [b.end_photo, 'End', b.end]] as const).map(([id, label, time]) => (
+          <Pressable key={label} disabled={!id} onPress={() => id && setView({ id, title: `${r.type === 'Travel' ? 'Travel' : b.title} · ${label} ${fmtTime(time)}` })}>
+            {id ? <Image source={{ uri: `${BASE}/api/m/file/${id}` }} style={st.boxPic} /> : <View style={[st.boxPic, st.boxNone]}><Muted>–</Muted></View>}
+            <Text style={st.boxCap}>{label}{'\n'}{time ? fmtTime(time) : '–'}</Text>
+          </Pressable>
+        ))}
+      </View>
+    );
+  };
+
   if (!rows) return err ? <View style={{ padding: 16 }}><ErrorBox text={err} onRetry={load} /></View> : <Loading />;
 
   return (
@@ -233,7 +238,7 @@ export default function Tracker({ viewUser }: { viewUser?: string }) {
                     );
                   })}
                 </View>
-                <Muted style={{ textAlign: 'center', fontSize: 12, marginTop: 10 }}>One tap ends the last entry and starts the new one. Your day ends when you check out in Daily Attendance.</Muted>
+                <Muted style={{ textAlign: 'center', fontSize: 12, marginTop: 10 }}>📷 A live photo is taken at every tap. It ends the last entry and starts the new one. Your day ends when you check out in Daily Attendance.</Muted>
               </>
             )}
           </Card>
@@ -295,22 +300,14 @@ export default function Tracker({ viewUser }: { viewUser?: string }) {
                   <>
                     <Text style={st.place}>🚗 {r.from} → {r.to || '…'}</Text>
                     <Muted>{r.km != null ? `${r.km} km` : r.exit ? 'Distance not known' : 'On the way'}{/approx/i.test(r.description) ? ' (approx.)' : ''}{r.mins != null ? ` · ${fmtMins(r.mins)}` : ''}</Muted>
+                    {photoBox(r)}
                   </>
                 ) : (
                   <>
                     <Text style={st.place}>{summary ? `${kindOf(r.type).icon} ${r.type}${r.place ? ` · ${r.place}` : ''}` : `📍 ${r.place || '-'}`}</Text>
                     {r.mins != null && <Muted>{r.site ? 'Stay ' : ''}{fmtMins(r.mins)}</Muted>}
                     {!!r.description && <Muted>{r.description}</Muted>}
-                    {summary?.boxes?.filter((b) => b.row === r.id).map((b) => (
-                      <View key={b.title} style={st.box}>
-                        {([[b.start_photo, 'Start', b.start], [b.end_photo, 'End', b.end]] as const).map(([id, label, time]) => (
-                          <Pressable key={label} disabled={!id} onPress={() => id && setView({ id, title: `${b.title} · ${label} ${fmtTime(time)}` })}>
-                            {id ? <Image source={{ uri: `${BASE}/api/m/file/${id}` }} style={st.boxPic} /> : <View style={[st.boxPic, st.boxNone]}><Muted>–</Muted></View>}
-                            <Text style={st.boxCap}>{label}{'\n'}{time ? fmtTime(time) : '–'}</Text>
-                          </Pressable>
-                        ))}
-                      </View>
-                    ))}
+                    {photoBox(r)}
                     {!summary && (!!r.arrive_photo || !!r.leave_photo) && (
                       <View style={{ flexDirection: 'row', gap: 10, marginTop: 8 }}>
                         {([[r.arrive_photo, 'Reached', r.entry], [r.leave_photo, 'Left', r.exit]] as const).map(([id, label, time]) =>
@@ -346,7 +343,7 @@ export default function Tracker({ viewUser }: { viewUser?: string }) {
             <Text style={st.mTitle}>Start Work?</Text>
             <Muted style={{ marginTop: 4 }}>
               {running ? `${running.type}${running.place ? ` at ${running.place}` : ''} ends now. ` : ''}
-              {running?.site ? 'Take a photo of the site before you leave. ' : ''}The time cannot be changed later.
+              Take a photo now. The time cannot be changed later.
             </Muted>
             <TextInput value={note ?? ''} onChangeText={setNote} placeholder="What are you working on? (optional)" placeholderTextColor="#9A948A" style={[st.search, { marginHorizontal: 0, marginTop: 12 }]} maxLength={250} />
             <View style={{ flexDirection: 'row', gap: 10 }}>
