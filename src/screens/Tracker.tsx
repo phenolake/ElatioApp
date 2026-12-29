@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
 import { Alert, FlatList, Image, Modal, Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { BASE, DaySummary, get, post, TrackRow } from '../api';
 import { distanceKm, Fix, getFix } from '../gps';
@@ -7,7 +7,7 @@ import { stampCameraPhoto } from '../stamp';
 import { Btn, C, Card, ErrorBox, fmtMins, fmtTime, H, Loading, Muted, Pill } from '../ui';
 
 type Kind = 'visit' | 'travel' | 'lunch' | 'work';
-type Day = { rows: TrackRow[]; total_km: number; site_photos?: boolean; journey?: boolean; summary?: DaySummary };
+type Day = { rows: TrackRow[]; total_km: number; site_photos?: boolean; journey?: boolean; link_min?: number; summary?: DaySummary };
 const KINDS: { kind: Kind; label: string; icon: string; color: string }[] = [
   { kind: 'visit', label: 'Visit', icon: '📍', color: C.blue },
   { kind: 'travel', label: 'Travel', icon: '🚗', color: C.amber },
@@ -34,6 +34,7 @@ export default function Tracker({ viewUser }: { viewUser?: string }) {
   const [summary, setSummary] = useState<DaySummary | null>(null); // servers with the four buttons
   const [loadedAt, setLoadedAt] = useState(Date.now());
   const [now, setNow] = useState(Date.now());
+  const [linkMin, setLinkMin] = useState(5); // minutes after End in which the End photo is also the next Start photo
   const [note, setNote] = useState<string | null>(null); // Work: the small "what are you working on" window
   const readOnly = !!viewUser;
 
@@ -42,6 +43,7 @@ export default function Tracker({ viewUser }: { viewUser?: string }) {
     setKm(r.total_km);
     setSitePhotos(!!r.site_photos);
     setSummary(r.journey && r.summary ? r.summary : null);
+    setLinkMin(r.link_min ?? 5);
     setLoadedAt(Date.now());
     setNow(Date.now());
   }, []);
@@ -65,6 +67,10 @@ export default function Tracker({ viewUser }: { viewUser?: string }) {
     return () => clearInterval(t);
   }, []);
   const running = summary && rows?.length && !rows[rows.length - 1].exit && !summary.check_out ? rows[rows.length - 1] : undefined;
+  const lastEnd = !running && rows?.length ? rows[rows.length - 1].exit : '';
+  const linkUntil = lastEnd ? toMins(lastEnd) + linkMin : -1;
+  const nowMins = new Date(now).getHours() * 60 + new Date(now).getMinutes();
+  const linked = nowMins <= linkUntil; // only for the hint on screen: the server decides
   const since = Math.max(0, Math.floor((now - loadedAt) / 60000));
 
   const openSite = rows ? [...rows].reverse().find((r) => r.type === 'Work' && r.entry && !r.exit) : undefined;
@@ -111,20 +117,30 @@ export default function Tracker({ viewUser }: { viewUser?: string }) {
     return uploadReady<{ rows: TrackRow[] }>('/api/m/tracker', { uri: s.uri, name: `${action}.jpg`, type: 'image/jpeg', fix: f }, { action, place });
   };
 
-  // One tap ends what is running and starts the next. Its photo is the End photo of the last entry and the Start photo of the new one.
+  // End takes a photo. A start within linkMin minutes of it uses that same photo; later the server asks for a new one.
+  const send = async (fields: Record<string, string>, name: string) => {
+    const f = await getFix();
+    if (fields.action === 'start') {
+      try {
+        return show(await post<Day>('/api/m/tracker', { ...fields, lat: f.lat, lng: f.lng, accuracy: f.accuracy }));
+      } catch (e: any) {
+        if (!/^Take a photo/.test(e.message)) throw e;
+      }
+    }
+    const a = await pickMedia(false, 'camera');
+    if (!a) return;
+    const s = await stampCameraPhoto({ uri: a.uri, width: a.width, height: a.height }, f);
+    if (!s) return;
+    show(await uploadReady<Day>('/api/m/tracker', { uri: s.uri, name: `${name}.jpg`, type: 'image/jpeg', fix: f }, fields));
+  };
+
   const start = async (kind: Kind, place = '', workNote = '') => {
     setPicker(false);
     setNote(null);
     setBusy(kind);
     setErr('');
     try {
-      const f = await getFix();
-      const fields = { action: 'start', kind, place, note: workNote };
-      const a = await pickMedia(false, 'camera');
-      if (!a) return;
-      const s = await stampCameraPhoto({ uri: a.uri, width: a.width, height: a.height }, f);
-      if (!s) return;
-      show(await uploadReady<Day>('/api/m/tracker', { uri: s.uri, name: `${kind}.jpg`, type: 'image/jpeg', fix: f }, fields));
+      await send({ action: 'start', kind, place, note: workNote }, kind);
     } catch (e: any) {
       setErr(e.message);
     } finally {
@@ -132,11 +148,30 @@ export default function Tracker({ viewUser }: { viewUser?: string }) {
     }
   };
 
+  const end = () =>
+    Alert.alert(`End ${running?.type}?`, 'Take a photo now. The time cannot be changed later.', [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'End',
+        onPress: async () => {
+          setBusy('end');
+          setErr('');
+          try {
+            await send({ action: 'end' }, 'end');
+          } catch (e: any) {
+            setErr(e.message);
+          } finally {
+            setBusy('');
+          }
+        },
+      },
+    ]);
+
+  const startHint = linked ? 'Your End photo is used as the Start photo.' : 'Take a photo now.';
   const tapKind = (kind: Kind) => {
     if (kind === 'visit') return openPicker();
     if (kind === 'work') return setNote('');
-    const ends = running ? `${running.type}${running.place ? ` at ${running.place}` : ''} ends now.` : '';
-    Alert.alert(`Start ${kind === 'travel' ? 'Travel' : 'Lunch'}?`, `${ends} Take a photo now. The time cannot be changed later.`.trim(), [
+    Alert.alert(`Start ${kind === 'travel' ? 'Travel' : 'Lunch'}?`, `${startHint} The time cannot be changed later.`, [
       { text: 'Cancel', style: 'cancel' },
       { text: 'Start', onPress: () => start(kind) },
     ]);
@@ -222,27 +257,38 @@ export default function Tracker({ viewUser }: { viewUser?: string }) {
                 {!summary.check_in && <Muted>Your day starts from the check in in Daily Attendance.</Muted>}
               </>
             )}
-            {!readOnly && !!summary.check_in && !summary.check_out && (
+            {!readOnly && !!running && (
+              <View style={{ gap: 10, marginTop: 14 }}>
+                <Btn label={`End ${running.type}`} kind="primary" big busy={busy === 'end'} onPress={end} />
+                <Muted style={{ textAlign: 'center', fontSize: 12 }}>📷 A live photo is taken. Then start your next entry within {linkMin} minutes, or that time is marked red.</Muted>
+              </View>
+            )}
+            {!readOnly && !running && !!summary.check_in && !summary.check_out && (
               <>
+                {!!lastEnd && (
+                  <View style={[st.hint, !linked && { backgroundColor: C.red }]}>
+                    <Text style={[st.hintText, !linked && { color: '#fff' }]}>
+                      {linked ? `Ended at ${fmtTime(lastEnd)}. Start the next by ${fmtTime(hhmm(linkUntil))}: no new photo needed.` : `No record since ${fmtTime(lastEnd)}. This time is marked red. Start now with a new photo.`}
+                    </Text>
+                  </View>
+                )}
                 <View style={st.grid}>
                   {KINDS.map((k) => {
-                    const on = running?.type === k.label;
-                    const off = !!busy || (on && k.kind !== 'visit');
+                    const off = !!busy;
                     return (
                       <Pressable
                         key={k.kind}
                         disabled={off}
                         onPress={() => tapKind(k.kind)}
-                        style={({ pressed }) => [st.kind, { backgroundColor: k.color, opacity: off && !on ? 0.5 : pressed ? 0.8 : 1 }, on && st.kindOn]}
+                        style={({ pressed }) => [st.kind, { backgroundColor: k.color, opacity: off ? 0.5 : pressed ? 0.8 : 1 }]}
                       >
                         <Text style={{ fontSize: 24 }}>{k.icon}</Text>
                         <Text style={st.kindText}>{busy === k.kind || (busy === 'pick' && k.kind === 'visit') ? 'Wait…' : k.label}</Text>
-                        {on && <Text style={st.kindNow}>Running</Text>}
                       </Pressable>
                     );
                   })}
                 </View>
-                <Muted style={{ textAlign: 'center', fontSize: 12, marginTop: 10 }}>📷 A live photo is taken at every tap. It ends the last entry and starts the new one. Your day ends when you check out in Daily Attendance.</Muted>
+                <Muted style={{ textAlign: 'center', fontSize: 12, marginTop: 10 }}>Your day ends when you check out in Daily Attendance.</Muted>
               </>
             )}
           </Card>
@@ -279,6 +325,7 @@ export default function Tracker({ viewUser }: { viewUser?: string }) {
               {KINDS.map((k) => (
                 <Pill key={k.kind} text={`${k.icon} ${k.label} ${fmtMins(summary[k.kind])}`} tone="grey" />
               ))}
+              {!!summary.gap && <Pill text={`No record ${fmtMins(summary.gap)}`} tone="red" />}
               {summary.red > 0 && <Pill text={`${summary.red} travel not marked`} tone="red" />}
             </View>
             {summary.sites.map((x) => (
@@ -293,7 +340,8 @@ export default function Tracker({ viewUser }: { viewUser?: string }) {
         <Card>
           <H>Today · {summary?.visits ?? rows.filter((r) => r.type === 'Work').length} visits · {km} km</H>
           {rows.map((r) => (
-            <View key={r.id} style={st.line}>
+            <Fragment key={r.id}>
+            <View style={st.line}>
               <View style={{ width: 84, gap: 4 }}>
                 <TimeBox time={fmtTime(r.entry)} flag={r.start_flag} />
                 <TimeBox time={r.exit ? fmtTime(r.exit) : !summary || running?.id === r.id ? 'now' : '--'} flag={r.end_flag} soft />
@@ -328,6 +376,13 @@ export default function Tracker({ viewUser }: { viewUser?: string }) {
                 )}
               </View>
             </View>
+            {summary?.gaps?.filter((g) => g.after === r.id).map((g) => (
+              <View key="gap" style={st.gap}>
+                <Text style={st.gapTime}>{fmtTime(g.start)} – {g.open ? 'now' : fmtTime(g.end)} · {fmtMins(g.mins)}</Text>
+                <Text style={st.gapText}>No record</Text>
+              </View>
+            ))}
+            </Fragment>
           ))}
           {!rows.length && <Muted style={{ marginTop: 6 }}>No entries yet today.</Muted>}
         </Card>
@@ -346,8 +401,7 @@ export default function Tracker({ viewUser }: { viewUser?: string }) {
           <View style={st.noteBox}>
             <Text style={st.mTitle}>Start Work?</Text>
             <Muted style={{ marginTop: 4 }}>
-              {running ? `${running.type}${running.place ? ` at ${running.place}` : ''} ends now. ` : ''}
-              Take a photo now. The time cannot be changed later.
+              {startHint} The time cannot be changed later.
             </Muted>
             <TextInput value={note ?? ''} onChangeText={setNote} placeholder="What are you working on? (optional)" placeholderTextColor="#9A948A" style={[st.search, { marginHorizontal: 0, marginTop: 12 }]} maxLength={250} />
             <View style={{ flexDirection: 'row', gap: 10 }}>
@@ -389,6 +443,9 @@ export default function Tracker({ viewUser }: { viewUser?: string }) {
   );
 }
 
+const toMins = (t: string) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3, 5));
+const hhmm = (m: number) => `${String(Math.floor(m / 60) % 24).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
+
 /** A time of the day. On red with the reason when it was missed. */
 function TimeBox({ time, flag, soft }: { time: string; flag?: string; soft?: boolean }) {
   return (
@@ -402,9 +459,12 @@ function TimeBox({ time, flag, soft }: { time: string; flag?: string; soft?: boo
 const st = StyleSheet.create({
   grid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, marginTop: 14 },
   kind: { flexGrow: 1, flexBasis: '45%', borderRadius: 16, paddingVertical: 14, alignItems: 'center', minHeight: 84, justifyContent: 'center', borderWidth: 3, borderColor: 'transparent' },
-  kindOn: { borderColor: C.gold },
+  hint: { backgroundColor: C.goldSoft, borderRadius: 12, padding: 12, marginTop: 14 },
+  hintText: { fontSize: 13, fontWeight: '700', color: C.ink, textAlign: 'center' },
+  gap: { backgroundColor: C.red, borderRadius: 12, paddingVertical: 14, paddingHorizontal: 12, marginVertical: 6 },
+  gapTime: { color: '#fff', fontWeight: '800', fontSize: 14 },
+  gapText: { color: '#fff', fontSize: 12, marginTop: 2 },
   kindText: { color: '#fff', fontWeight: '800', fontSize: 16, marginTop: 2 },
-  kindNow: { color: '#fff', fontSize: 11, fontWeight: '700' },
   stay: { flexDirection: 'row', gap: 10, paddingTop: 10, marginTop: 10, borderTopWidth: 1, borderTopColor: C.line },
   red: { backgroundColor: C.red, borderRadius: 6, paddingHorizontal: 6, paddingVertical: 3 },
   redText: { color: '#fff', fontSize: 10, fontWeight: '700', lineHeight: 13 },
