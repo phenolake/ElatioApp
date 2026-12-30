@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Alert, FlatList, Image, KeyboardAvoidingView, Linking, Modal, Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { BASE, get, post, Task, User } from '../api';
 import { dmy, pickDate } from '../dates';
-import { chooseSource, pickMedia, prepareMedia, uploadReady } from '../media';
+import { chooseSource, collectPhotos, pickMedia, prepareMedia, Ready, uploadReady } from '../media';
 import NewTask, { TaskForm } from './NewTask';
 import { Btn, C, ErrorBox, fmtDate, fmtTime, H, Loading, Muted, Pill } from '../ui';
 
@@ -48,6 +48,7 @@ export default function Tasks({ team = false }: { team?: boolean }) {
   const [search, setSearch] = useState('');
   const [err, setErr] = useState('');
   const [busyId, setBusyId] = useState('');
+  const [progress, setProgress] = useState('');
   const [refreshing, setRefreshing] = useState(false);
   const [extTask, setExtTask] = useState<Task | null>(null);
   const [reason, setReason] = useState('');
@@ -106,24 +107,50 @@ export default function Tasks({ team = false }: { team?: boolean }) {
     return { Pending: open.length, Today: open.filter((t) => isDue(t, today)).length, Done: base.length - open.length, Ext: base.filter((t) => t.ext_status.toLowerCase() === 'requested').length };
   }, [tasks, member, today]);
 
+  // Photos: several at once. Video: one at a time.
   const attach = async (t: Task, kind: 'photo' | 'video') => {
     const video = kind === 'video';
     const source = await chooseSource(video);
     if (!source) return;
     setErr('');
     try {
-      const a = await pickMedia(video, source);
-      if (!a) return;
-      const ready = await prepareMedia(a, video, source === 'camera', `${t.id}_${kind}`);
-      if (!ready) return;
-      setBusyId(`${t.id}:${kind}`);
-      await uploadReady('/api/m/tasks/attach', ready, { id: t.id, kind });
-      await load();
+      let ready: Ready[];
+      if (video) {
+        const a = await pickMedia(true, source);
+        const r = a && (await prepareMedia(a, true, source === 'camera', `${t.id}_${kind}`));
+        ready = r ? [r] : [];
+      } else {
+        ready = await collectPhotos(source, `${t.id}_${kind}`);
+      }
+      if (ready.length) await send(t, kind, ready);
     } catch (e: any) {
       Alert.alert('Could not upload', e.message);
-    } finally {
-      setBusyId('');
     }
+  };
+
+  const send = async (t: Task, kind: 'photo' | 'video', ready: Ready[]) => {
+    let sent = 0;
+    let fail = '';
+    setBusyId(`${t.id}:${kind}`);
+    try {
+      for (; sent < ready.length; sent++) {
+        setProgress(ready.length > 1 ? `Uploading ${sent + 1} of ${ready.length}…` : '');
+        // The server names files by the second: without a gap, a photo would overwrite the one before it.
+        if (sent) await new Promise((r) => setTimeout(r, 1100));
+        await uploadReady('/api/m/tasks/attach', ready[sent], { id: t.id, kind });
+      }
+    } catch (e: any) {
+      fail = e.message;
+    }
+    await load();
+    setProgress('');
+    setBusyId('');
+    if (!fail) return;
+    const left = ready.slice(sent);
+    Alert.alert('Could not upload', ready.length > 1 ? `${sent} of ${ready.length} photos uploaded.\n${fail}` : fail, [
+      { text: 'Cancel', style: 'cancel' },
+      { text: left.length > 1 ? `Retry ${left.length} left` : 'Retry', onPress: () => send(t, kind, left) },
+    ]);
   };
 
   const openReview = (r: Review) => {
@@ -317,13 +344,14 @@ export default function Tasks({ team = false }: { team?: boolean }) {
               )}
               {!done && !t.request_for && (
                 <View style={st.actions}>
-                  <Btn label="📷 Attach photo" kind="ghost" busy={busyId === `${t.id}:photo`} disabled={!!busyId} onPress={() => attach(t, 'photo')} style={{ flex: 1 }} />
+                  <Btn label="📷 Attach photos" kind="ghost" busy={busyId === `${t.id}:photo`} disabled={!!busyId} onPress={() => attach(t, 'photo')} style={{ flex: 1 }} />
                   <Btn label="🎥 Attach video" kind="ghost" busy={busyId === `${t.id}:video`} disabled={!!busyId} onPress={() => attach(t, 'video')} style={{ flex: 1 }} />
                 </View>
               )}
+              {!!progress && busyId === `${t.id}:photo` && <Muted style={{ textAlign: 'center', marginTop: 6 }}>{progress}</Muted>}
               {!done && (
                 <View style={st.actions}>
-                  <Btn label="Mark done" kind="green" busy={busyId === t.id} onPress={() => markDone(t)} style={{ flex: 1 }} />
+                  <Btn label="Mark done" kind="green" busy={busyId === t.id} disabled={!!busyId} onPress={() => markDone(t)} style={{ flex: 1 }} />
                   {t.request ? (
                     <Btn label="Answer request" kind="gold" onPress={() => openReview(t.request!)} style={{ flex: 1 }} />
                   ) : headView && ext === 'requested' ? (

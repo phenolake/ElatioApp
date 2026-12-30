@@ -2,14 +2,14 @@
   "expo": {
     "name": "Elatio",
     "slug": "elatio",
-    "version": "1.14.0",
+    "version": "1.15.0",
     "orientation": "default",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "light",
     "backgroundColor": "#1C1C1E",
     "android": {
       "package": "in.elatio.operations",
-      "versionCode": 21,
+      "versionCode": 22,
       "adaptiveIcon": {
         "backgroundColor": "#000000",
         "foregroundImage": "./assets/android-icon-foreground.png",
